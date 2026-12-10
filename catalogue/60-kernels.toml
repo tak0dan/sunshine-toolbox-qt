@@ -50,6 +50,7 @@ title = "Drivers"
   title = "Detect hardware"
   description = "What this computer has and what it needs."
   run = [["sunshine-drivers", "detect"]]
+  root = true
   requires = ["sunshine-drivers"]
   live = true
   [[section.action]]

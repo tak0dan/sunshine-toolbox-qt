@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog
                              QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import catalogue, cli, runner
+from .network import parse_nmcli_devices
 from .recovery import snapshot_backend_summary
 
 HISTORY = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "sunshine-toolbox" / "history.json"
@@ -115,6 +116,8 @@ class Toolbox(QWidget):
         self._add_page("start", "🚀  Get started", self._get_started_page())
         self.recovery_page = self._recovery_page()
         self._add_page("recovery", "🛟  Recover", self.recovery_page)
+        self.network_page = self._network_page()
+        self._add_page("network", "🌐  Network", self.network_page)
         nav_titles = {"components": "Components", "settings": "Settings", "gaming": "Games",
                       "kernels": "Kernels", "diagnostics": "Health", "configs": "Config reset"}
         for cat in categories:
@@ -155,6 +158,8 @@ class Toolbox(QWidget):
             self.load_history()
         if key == "recovery":
             self.refresh_recovery()
+        if key == "network":
+            self.refresh_network()
 
     def _action_card(self, action_id, title=None, button_name=None):
         action = self.actions.get(action_id)
@@ -200,15 +205,69 @@ class Toolbox(QWidget):
         game = self._action_card("gaming.setup", "Set up games", "start_games")
         if game:
             col.addWidget(game)
-        network = self._action_card("fix.network", "Troubleshoot the network", "start_network")
-        if network:
-            col.addWidget(network)
+        network = QPushButton("Open Network Assistant")
+        network.setObjectName("start_network")
+        network.clicked.connect(lambda: self.show_page("network"))
+        col.addWidget(network, 0, Qt.AlignmentFlag.AlignLeft)
         apps = QPushButton("Find applications")
         apps.setObjectName("start_apps")
         apps.clicked.connect(lambda: self.show_page("apps"))
         col.addWidget(apps, 0, Qt.AlignmentFlag.AlignLeft)
         col.addStretch(1)
         return self._scroll(page)
+
+    def _network_page(self):
+        page = QWidget()
+        col = QVBoxLayout(page)
+        col.setContentsMargins(20, 16, 20, 12)
+        col.addWidget(label("Network Assistant", "h1"))
+        col.addWidget(label("Check device connection state and choose a troubleshooting action. Connection names and Wi-Fi names are not requested or shown.", "muted"))
+
+        status = QFrame(objectName="card")
+        status_col = QVBoxLayout(status)
+        status_col.setContentsMargins(14, 10, 14, 10)
+        self.network_status_label = label("Network status has not been checked.", "muted")
+        self.network_status_label.setObjectName("network_status")
+        status_col.addWidget(self.network_status_label)
+        self.network_devices = QPlainTextEdit(readOnly=True, objectName="network_devices")
+        self.network_devices.setMaximumHeight(150)
+        status_col.addWidget(self.network_devices)
+        refresh = QPushButton("Refresh network status")
+        refresh.clicked.connect(self.refresh_network)
+        status_col.addWidget(refresh, 0, Qt.AlignmentFlag.AlignLeft)
+        col.addWidget(status)
+
+        col.addWidget(label("Troubleshoot", "section"))
+        fix = self._action_card("fix.network")
+        if fix:
+            col.addWidget(fix)
+        col.addWidget(label("DNS settings", "section"))
+        for action_id in ("dns.default", "dns.cloudflare", "dns.quad9", "dns.google"):
+            action = self._action_card(action_id)
+            if action:
+                col.addWidget(action)
+        col.addStretch(1)
+        return self._scroll(page)
+
+    def refresh_network(self):
+        command = ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"]
+
+        def loaded(result):
+            if isinstance(result, Exception):
+                rc, text = 127, ""
+            else:
+                rc, text = result
+            devices = parse_nmcli_devices(rc, text)
+            self.network_devices.setPlainText("\n".join(" · ".join(row) for row in devices))
+            if rc != 0:
+                message = "NetworkManager status is unavailable. Check that NetworkManager is running."
+            elif devices:
+                message = f"NetworkManager reported {len(devices)} device(s)."
+            else:
+                message = "NetworkManager did not report any network devices."
+            self.network_status_label.setText(message)
+
+        self._async(lambda: self.probe(command, timeout=20), loaded)
 
     def _recovery_page(self):
         page = QWidget()

@@ -45,13 +45,62 @@ class GetStartedTests(unittest.TestCase):
 
         network = win.findChild(QPushButton, "start_network")
         network.click()
-        self.assertEqual([item["id"] for item in win.queue], ["fix.network"])
-        win.clear_queue()
+        self.assertEqual(win.page_keys[win.nav.currentRow()], "network")
+        self.assertEqual(win.queue, [])
 
         recovery = win.findChild(QPushButton, "start_recovery")
         recovery.click()
         self.assertEqual(win.page_keys[win.nav.currentRow()], "recovery")
         self.assertEqual(win.queue, [])
+        win.close()
+
+
+class NetworkParserTests(unittest.TestCase):
+    def test_device_rows_include_only_device_type_and_state(self):
+        from sunshine_toolbox.network import parse_nmcli_devices
+        self.assertEqual(parse_nmcli_devices(0, "wlan0:wifi:connected\nenp3s0:ethernet:disconnected\n"),
+                         [("wlan0", "wifi", "connected"), ("enp3s0", "ethernet", "disconnected")])
+
+    def test_failure_empty_and_extra_fields_are_not_displayed(self):
+        from sunshine_toolbox.network import parse_nmcli_devices
+        self.assertEqual(parse_nmcli_devices(1, "wlan0:wifi:connected"), [])
+        self.assertEqual(parse_nmcli_devices(0, ""), [])
+        self.assertEqual(parse_nmcli_devices(0, "wlan0:wifi:connected:CafeSecretSSID\nmalformed\n"), [])
+
+
+class NetworkPageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_page_queries_limited_fields_and_shows_existing_actions(self):
+        from PyQt6.QtWidgets import QPlainTextEdit, QPushButton
+        from sunshine_toolbox import gui
+        calls = []
+        def probe(command, timeout=20):
+            calls.append(command)
+            return 0, "wlan0:wifi:connected\nenp3s0:ethernet:disconnected\n"
+        win = gui.Toolbox(CATS, ACTIONS, probe=probe, home_probes=False)
+        win._async = lambda fn, then: then(fn())
+        self.assertIn("network", win.page_keys)
+        win.show_page("network")
+        self.assertEqual(calls, [["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"]])
+        devices = win.findChild(QPlainTextEdit, "network_devices").toPlainText()
+        self.assertIn("wlan0 · wifi · connected", devices)
+        self.assertNotIn("CafeSecretSSID", devices)
+        ids = {button.property("action-id") for button in win.findChildren(QPushButton) if button.property("action-id")}
+        self.assertTrue({"fix.network", "dns.default", "dns.cloudflare", "dns.quad9"} <= ids)
+        win.close()
+
+    def test_probe_failure_is_explained_without_connection_details(self):
+        from PyQt6.QtWidgets import QLabel
+        from sunshine_toolbox import gui
+        win = gui.Toolbox(CATS, ACTIONS, probe=lambda command, timeout=20: (127, ""), home_probes=False)
+        win._async = lambda fn, then: then(fn())
+        win.show_page("network")
+        self.assertIn("unavailable", win.findChild(QLabel, "network_status").text().lower())
         win.close()
 
 
@@ -85,6 +134,15 @@ class CatalogueTests(unittest.TestCase):
         self.assertTrue(ACTIONS["doctor.check"].root)
         self.assertIn("sunshine-boot-repair", ACTIONS["boot.repair"].requires)
         self.assertTrue(ACTIONS["snapshot.status"].root)
+
+    def test_gaming_system_actions_use_polkit_and_setup_confirms_changes(self):
+        for action_id in ("gaming.setup", "gaming.status"):
+            action = ACTIONS[action_id]
+            self.assertTrue(action.root, action_id)
+            self.assertIn("sunshine-gaming", action.requires)
+        self.assertTrue(ACTIONS["gaming.setup"].confirm)
+        self.assertTrue(ACTIONS["drivers.detect"].root)
+        self.assertIn("sunshine-drivers", ACTIONS["drivers.detect"].requires)
 
     def test_every_action_builds(self):
         sample = {"unit": "sshd.service", "packages": ["vim"], "username": "u", "group": "wheel", "kernel": "linux-zen", "seconds": "5", "level": "5", "label": "x", "desktop": "xfce"}

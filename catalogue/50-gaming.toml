@@ -10,14 +10,16 @@ title = "Set up"
   id = "gaming.setup"
   title = "Gaming setup for this computer"
   description = "Drivers for your card, Steam, Gamemode and MangoHud."
+  confirm = "Install gaming drivers and packages and apply gaming settings?"
   run = [["sunshine-gaming", "install", "base"]]
+  root = true
   requires = ["sunshine-gaming"]
   [[section.action]]
   id = "gaming.status"
   title = "What is installed"
   description = "Graphics card and gaming packages."
   run = [["sunshine-gaming", "status"]]
-  root = false
+  root = true
   requires = ["sunshine-gaming"]
 
 [[section]]
