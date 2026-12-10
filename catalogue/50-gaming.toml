@@ -9,7 +9,7 @@ title = "Set up"
   [[section.action]]
   id = "gaming.setup"
   title = "Gaming setup for this computer"
-  description = "Drivers for your card, Steam, Gamemode and MangoHud."
+  description = "Installs gaming drivers and tools. GameMode group membership is not applied by the current privileged helper."
   confirm = "Install gaming drivers and packages and apply gaming settings?"
   run = [["sunshine-gaming", "install", "base"]]
   root = true

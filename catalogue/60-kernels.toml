@@ -52,7 +52,7 @@ title = "Drivers"
   run = [["sunshine-drivers", "detect"]]
   root = true
   requires = ["sunshine-drivers"]
-  live = true
+  live = false
   [[section.action]]
   id = "drivers.install"
   title = "Install the drivers it needs"

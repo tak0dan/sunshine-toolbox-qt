@@ -143,6 +143,8 @@ class CatalogueTests(unittest.TestCase):
         self.assertTrue(ACTIONS["gaming.setup"].confirm)
         self.assertTrue(ACTIONS["drivers.detect"].root)
         self.assertIn("sunshine-drivers", ACTIONS["drivers.detect"].requires)
+        self.assertFalse(ACTIONS["drivers.detect"].live)
+        self.assertIn("GameMode group membership", ACTIONS["gaming.setup"].description)
 
     def test_every_action_builds(self):
         sample = {"unit": "sshd.service", "packages": ["vim"], "username": "u", "group": "wheel", "kernel": "linux-zen", "seconds": "5", "level": "5", "label": "x", "desktop": "xfce"}
