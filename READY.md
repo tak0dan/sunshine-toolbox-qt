@@ -1,8 +1,11 @@
 # Ready commits for senior review
 
-Repository: `sunshine-tools-gui` (working clone of `sunshine-toolbox-qt`)  
-Branch: `goldfish/garuda-tools-gui`  
-Origin: `https://github.com/tak0dan/sunshine-toolbox-qt.git`  
+Repository: `sunshine-tools-gui` (working clone of `sunshine-toolbox-qt`)
+
+Branch: `goldfish/garuda-tools-gui`
+
+Origin: `https://github.com/tak0dan/sunshine-toolbox-qt.git`
+
 Remote was pulled with `--ff-only`; no new upstream commits were available. Nothing was pushed.
 
 ## Commits

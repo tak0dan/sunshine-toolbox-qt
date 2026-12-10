@@ -1,8 +1,11 @@
 # Sunshine Center / Garuda tools report
 
-Date: 2026-12-10  
-Working directory: `sunshine-tools-gui/`  
-Branch: `goldfish/garuda-tools-gui`  
+Date: 2026-12-10
+
+Working directory: `sunshine-tools-gui/`
+
+Branch: `goldfish/garuda-tools-gui`
+
 Origin: `https://github.com/tak0dan/sunshine-toolbox-qt.git`
 
 ## Work completed
