@@ -24,6 +24,8 @@ from .recovery import snapshot_backend_summary
 
 HISTORY = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "sunshine-toolbox" / "history.json"
 APP_CATALOGUES = [os.environ.get("SUNSHINE_APP_CATALOGUE", ""), "/usr/share/sunshine/catalogue.toml"]
+# the visuals chooser is a separate command (sunshine-visuals-gui); the button only starts it
+VISUALS_COMMAND = ["sunshine-visuals-gui"]
 QUICK = ["update.preflight", "pacman.keys", "mirrors.arch", "update.system", "clean.cache", "doctor.check"]
 
 # one dark palette for the whole window (the same as the installer); nothing is left to the desktop theme's translucency
@@ -214,6 +216,13 @@ class Toolbox(QWidget):
         apps.setObjectName("start_apps")
         apps.clicked.connect(lambda: self.show_page("apps"))
         col.addWidget(apps, 0, Qt.AlignmentFlag.AlignLeft)
+        visuals = QPushButton("Choose sun visuals")
+        visuals.setObjectName("start_visuals")
+        visuals.setEnabled(shutil.which(VISUALS_COMMAND[0]) is not None)
+        if not visuals.isEnabled():
+            visuals.setText("Choose sun visuals (needs sunshine-visuals-gui)")
+        visuals.clicked.connect(lambda: QProcess.startDetached(VISUALS_COMMAND[0], VISUALS_COMMAND[1:]))
+        col.addWidget(visuals, 0, Qt.AlignmentFlag.AlignLeft)
         col.addStretch(1)
         return self._scroll(page)
 

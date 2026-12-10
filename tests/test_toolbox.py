@@ -480,5 +480,27 @@ class KeepHealthyTests(unittest.TestCase):
         win.close()
 
 
+class VisualsButtonTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_button_follows_whether_the_chooser_is_installed(self):
+        from unittest import mock
+        from PyQt6.QtWidgets import QPushButton
+        from sunshine_toolbox import gui
+        for found, enabled in ((None, False), ("/usr/bin/sunshine-visuals-gui", True)):
+            with mock.patch.object(gui.shutil, "which", return_value=found):
+                win = gui.Toolbox(CATS, ACTIONS, home_probes=False)
+            button = win.findChild(QPushButton, "start_visuals")
+            self.assertEqual(button.isEnabled(), enabled)
+            with mock.patch.object(gui.QProcess, "startDetached") as start:
+                button.click()
+            self.assertEqual(start.called, enabled)
+            win.close()
+
+
 if __name__ == "__main__":
     unittest.main()
