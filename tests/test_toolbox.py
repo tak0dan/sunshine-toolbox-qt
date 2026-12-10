@@ -6,6 +6,18 @@ from sunshine_toolbox import catalogue, cli, runner
 CATS, ACTIONS = catalogue.load()
 
 
+def setUpModule():
+    """No test asks this computer anything: window status probes get a quiet fake, so threads end at once."""
+    from unittest import mock
+    try:
+        from sunshine_toolbox import gui
+    except ImportError:
+        return
+    patcher = mock.patch.object(gui, "output", lambda command, timeout=20: (1, ""))
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 class GetStartedTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -401,7 +413,7 @@ class GuiTests(unittest.TestCase):
         acts = dict(ACTIONS)
         for n, cmd in (("t.ok", ["true"]), ("t.bad", ["false"]), ("t.after", ["true"])):
             acts[n] = catalogue.parse({"id": n, "title": n, "description": "d", "run": [cmd], "root": False, "live": True}, "maintenance", "Test", "t")
-        win = gui.Toolbox(CATS, acts)
+        win = gui.Toolbox(CATS, acts, home_probes=False)
         for n in ("t.ok", "t.after", "t.bad"):
             self.assertTrue(win.enqueue(n))
         win.queue_list.setCurrentRow(2); win.move(-1)
