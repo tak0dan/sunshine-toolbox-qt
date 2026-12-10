@@ -23,29 +23,27 @@ Origin: `https://github.com/tak0dan/sunshine-toolbox-qt.git`
 - Fixed clipped navigation and queue labels and the Home horizontal overflow exposed by screenshot review.
 - New application code remains under the existing GPL-3.0 project licence. No Sunshine image assets were copied into the change, so no additional asset notice was needed.
 
+## Added after the interruption
+
+- Fixed: `sunshine-preflight` exits 1 for warnings, and the queue treated that as failure, so "usual maintenance" stopped at its first step on any warning. Actions can now declare `warn_codes`; blockers (2) still stop.
+- Recover: "List restore points" and "Preview what changed between two points" (Snapper only), through the existing polkit helper; output appears in the run log.
+- New Keep healthy page: "Queue safe update" orders check, update, health check and switches "Continue on failure" off.
+- Get started: button that starts `sunshine-visuals-gui` (on SunshineOS main, 6780856); disabled when it is not installed.
+- Fixed at 960x600: wrapped text was cut off on Recover, and a long button pushed Get started sideways.
+- Fixed: the tests ran real `pacman`/`checkupdates` probes on the host and aborted intermittently (SIGABRT, 5 of 6 runs under load).
+
 ## Verified by running
 
-- `tests/run.sh` completed successfully after the latest code changes: **32 tests passed**. Coverage includes inert Get started navigation/queue behavior, NetworkManager field selection and malformed/offline responses, and root/requirement/confirmation metadata for system-level gaming actions. It emits existing `ResourceWarning`s from subprocess/file handles in `sunshine_toolbox/runner.py` and older tests; there were no test failures.
-- Focused offscreen tests cover known and malformed snapshot backend identifiers, live versus installed Home behavior, live health/rescue routes, missing catalogue actions and executables, action explanations, and queue/navigation behavior.
-- `git diff --check origin/main...HEAD` passed.
-- Rendered the production Fusion stylesheet offscreen at 1280×800 and 960×600, then opened and inspected the Home, Recover and Network screenshots. Files are in `/tmp` and are not committed:
-  - `/tmp/sunshine-tools-gui-home-1280x800.png`
-  - `/tmp/sunshine-tools-gui-recovery-1280x800.png`
-  - `/tmp/sunshine-tools-gui-recovery-960x600.png`
-  - `/tmp/sunshine-tools-gui-network-960x600.png`
-- Screenshot status and Home metrics use fixture values. This verified layout and visual states, not installed-system runtime behavior.
-- Current free space was about 193 GB when checked, above the 180 GB minimum. No VM was started; no host packages/settings were changed; no signing keys were read, created, or used.
+- `tests/run.sh`: 37 tests passed. It still prints `ResourceWarning`s from unclosed pipes in `runner.py`.
+- Offscreen screenshots at 1280x800 and 960x600 (installed and live modes) of Home, Get started, Keep healthy and Recover were inspected. The Sunshine tools are not installed here, so their buttons show as unavailable.
 
-## Not verified / remaining design work
+## Not verified
 
-- No installed Sunshine system or live USB was booted. Real polkit authentication, snapshot readiness/listing, restore, GRUB repair and the backend outcomes were not exercised. Running repair actions on the host would be unsafe; these need backend tests in an authorized VM.
-- Garuda was source/documentation research only; there was no live Garuda usability comparison.
-- This branch completes the recovery-first UI slice and initial Get started/Network pages. Remaining roadmap: update/preflight progress, tailored onboarding recommendations, guided network diagnosis, in-app restore-point list/change preview, combined GPU/game recommendations, and a privacy-reviewed local diagnostics preview after known support-report redaction issues are fixed.
-- The current restore action still opens Sunshine's selected Snapper/Btrfs Assistant or Timeshift interface. The UI does not yet list points or show a change preview inside the Center.
-- No newcomer usability study was run. The report's design claims are not user-study evidence.
-- Deferred minor polish from final review: the Home recovery shortcut is not orange-highlighted, and Refresh status remains visible in live mode although it only repeats the live-session explanation.
+- No installed system, live USB or VM: polkit, snapshot list/changes, the real update sequence and starting the visuals chooser were not exercised.
+- No live Garuda comparison and no newcomer usability study.
+- Still open from DESIGN.md: guided network diagnosis, tailored onboarding, combined GPU/game advice, diagnostics preview (waits for report redaction), restore-point picker (the preview asks for two numbers).
+- `PKGBUILD` still builds tag `v1.0.0`; a release needs a version bump and tag (senior).
 
 ## Questions for the user
 
-1. Should the next priority be an in-app restore-point list and change preview, or the update/preflight health timeline?
-2. Should restore continue to open the existing backend GUI, or should the Center integrate its list and preview while retaining Sunshine's snapshot backend for changes?
+1. Should restoring stay in Btrfs Assistant / Timeshift, or move into this window?

@@ -47,7 +47,7 @@ Garuda Toolbox is the current central application; the former standalone apps ar
 ## Implementation order
 
 1. **Recovery and self-repair first (M):** goal-oriented Home and Recover surfaces; status/readiness for health and restore points; installed-vs-live rescue choices; clear action consequences and existing queue flow. Test with command fakes, malformed/unavailable status, snapshot backends, live marker, and offscreen Qt rendering.
-2. **Make existing maintenance approachable (M):** health severity, update sequence/progress, failure-to-recovery links and safe cleanup explanations. Reuse existing backend commands. Test failure stops, action order, and queue/helper validation.
+2. **Make existing maintenance approachable (partly done: Keep healthy page with a check, update, health sequence; restore-point list and preview on Recover):** health severity, update sequence/progress, failure-to-recovery links and safe cleanup explanations. Reuse existing backend commands. Test failure stops, action order, and queue/helper validation.
 3. **Get started and network help (in progress):** goal-oriented routing, read-only network status, safe repair route, and polkit/confirmation metadata for system-level gaming actions are implemented. Add tailored recommendations and guided diagnosis. Test first-run, offline, cancellation and credential non-disclosure.
 4. **Games, hardware and settings (M):** consolidate existing pages and explain driver/tuning effects; improve undo routes. Test no-GPU, AMD/Intel/NVIDIA fixtures and missing dependencies.
 5. **Diagnostics and polish (M):** local report preview/export after backend redaction is fixed, help entry, responsive/keyboard accessibility, Sunshine visuals. Test redaction fixture and UI at compact and normal sizes.
