@@ -438,5 +438,15 @@ class GuiTests(unittest.TestCase):
         win.close()
 
 
+class WarningCodeTests(unittest.TestCase):
+    def test_preflight_warnings_do_not_hold_back_the_queue_but_blockers_do(self):
+        self.assertEqual(ACTIONS["update.preflight"].warn_codes, [1])
+        for code, expected in ((1, [0, 0]), (2, [2, None])):
+            acts = {i: catalogue.parse({"id": i, "title": i, "description": "d", "run": [c], "root": False, "warn_codes": [1]}, "c", "s", "t")
+                    for i, c in (("t.check", ["sh", "-c", f"exit {code}"]), ("t.next", ["true"]))}
+            res = runner.run_steps(runner.plan([{"id": i} for i in acts], acts), out=io.StringIO(), live=False)
+            self.assertEqual([r["rc"] for r in res], expected)
+
+
 if __name__ == "__main__":
     unittest.main()

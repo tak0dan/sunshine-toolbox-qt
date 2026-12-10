@@ -11,6 +11,7 @@ title = "Updates and mirrors"
   title = "Check before updating"
   description = "Space, lock, keyring, NVIDIA/kernel match, power and network. Changes nothing."
   run = [["sunshine-preflight"]]
+  warn_codes = [1]
   root = false
   requires = ["sunshine-preflight"]
   [[section.action]]

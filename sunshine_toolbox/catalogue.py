@@ -47,6 +47,7 @@ class Action:
     live: bool = False                               # allowed in the live session
     params: dict = field(default_factory=dict)       # name -> pattern name or regular expression
     packages: list = field(default_factory=list)     # for package toggles
+    warn_codes: list = field(default_factory=list)   # exit codes that mean "finished with warnings": the queue goes on
 
     def placeholders(self):
         found = set()

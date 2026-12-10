@@ -854,7 +854,7 @@ class Toolbox(QWidget):
     def _step_result(self, n, rc, reason, seconds=0):
         state = self.running
         state["results"][n] = {"id": state["queue"][n]["id"], "rc": rc, "reason": reason, "seconds": seconds}
-        note = f"  ({seconds:.0f} s)" if rc == 0 else (f"  — {reason or f'failed with code {rc}'}" if rc is not None else f"  — {reason}")
+        note = f"  ({seconds:.0f} s{', ' + reason if reason else ''})" if rc == 0 else (f"  — {reason or f'failed with code {rc}'}" if rc is not None else f"  — {reason}")
         self.step_list.item(n).setText(f"{self._mark(rc)}  {n + 1}. {self.describe(state['queue'][n])}{note}")
         if rc not in (0, None):
             state["failed"] = True

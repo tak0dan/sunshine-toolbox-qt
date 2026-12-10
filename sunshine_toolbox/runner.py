@@ -69,6 +69,8 @@ def run_steps(steps, out=sys.stdout, root=False, keep_going=False, live=None, dr
                         out.write(line)
                         out.flush()
                     rc = proc.wait()
+                    if rc in action.warn_codes:
+                        rc, reason = 0, "finished with warnings: read the log"
                 except FileNotFoundError:
                     rc, reason = 127, f"{command[0]} is not installed"
                 if rc != 0:
