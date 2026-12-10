@@ -81,10 +81,11 @@ class Bridge(QObject):
 
 
 class Toolbox(QWidget):
-    def __init__(self, categories, actions, probe=output, live=None):
+    def __init__(self, categories, actions, probe=output, live=None, home_probes=True):
         super().__init__()
         self.categories, self.actions = categories, actions
         self.probe = probe
+        self.home_probes = home_probes
         self.queue: list[dict] = []
         self.workers: list[threading.Thread] = []
         self.bridge = Bridge(self)
@@ -100,7 +101,7 @@ class Toolbox(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
         self.nav = QListWidget(objectName="nav")
-        self.nav.setFixedWidth(220)
+        self.nav.setFixedWidth(240)
         self.pages = QStackedWidget()
         row.addWidget(self.nav)
         middle = QStackedWidget()
@@ -113,10 +114,12 @@ class Toolbox(QWidget):
         self._add_page("home", "🏠  Home", self._home_page())
         self.recovery_page = self._recovery_page()
         self._add_page("recovery", "🛟  Recover", self.recovery_page)
+        nav_titles = {"components": "Components", "settings": "Settings", "gaming": "Games",
+                      "kernels": "Kernels", "diagnostics": "Health", "configs": "Config reset"}
         for cat in categories:
             if cat["id"] == "services":
                 continue
-            self._add_page(cat["id"], f"{cat.get('icon', '•')}  {cat['title']}", self._category_page(cat))
+            self._add_page(cat["id"], f"{cat.get('icon', '•')}  {nav_titles.get(cat['id'], cat['title'])}", self._category_page(cat))
         self.services_page = self._services_page()
         self._add_page("services", "🔌  Services", self.services_page)
         self.apps_page = self._apps_page()
@@ -209,12 +212,15 @@ class Toolbox(QWidget):
 
         def loaded(result):
             if isinstance(result, Exception):
-                rc, text = 127, ""
+                text = snapshot_backend_summary(127, "")
             else:
-                rc, text = result
-            self.snapshot_backend_label.setText(snapshot_backend_summary(rc, text))
+                text = result
+            self.snapshot_backend_label.setText(text)
 
-        self._async(lambda: self.probe(["sunshine-snapshot", "backend"], timeout=20), loaded)
+        self._async(self.snapshot_backend_status, loaded)
+
+    def snapshot_backend_status(self):
+        return snapshot_backend_summary(*self.probe(["sunshine-snapshot", "backend"], timeout=20))
 
     def _scroll(self, inner):
         area = QScrollArea()
@@ -328,7 +334,7 @@ class Toolbox(QWidget):
         probes = [("kernel", "Kernel", lambda: output(["uname", "-r"])[1]),
                   ("disk", "Free space", lambda: f"{shutil.disk_usage('/').free / 1e9:.1f} GB of {shutil.disk_usage('/').total / 1e9:.0f} GB"),
                   ("updates", "Updates", self._count_updates),
-                  ("snapshots", "Restore points", lambda: (output(["sunshine-snapshot", "check"])[1] or "not available").replace("ok: ", "ready: ")),
+                  ("snapshots", "Restore points", self.snapshot_backend_status),
                   ("failed", "Failed services", lambda: self._failed()),
                   ("orphans", "Unused packages", lambda: str(len(output(["pacman", "-Qtdq"])[1].split())))]
         for i, (key, title, fn) in enumerate(probes):
@@ -336,15 +342,21 @@ class Toolbox(QWidget):
             value = label("checking…")
             grid.addWidget(value, i, 1)
             self.status_labels[key] = value
-            self._async(fn, lambda r, v=value: v.setText(str(r)))
+            if self.home_probes:
+                self._async(fn, lambda r, v=value: v.setText(str(r)))
         grid.setColumnStretch(1, 1)
         col.addWidget(status)
+        recover = QPushButton("Open recovery tools", objectName="primary")
+        recover.setObjectName("open_recovery")
+        recover.clicked.connect(lambda: self.show_page("recovery"))
+        col.addWidget(recover, 0, Qt.AlignmentFlag.AlignLeft)
         col.addWidget(label("Quick tasks", "section"))
         for aid in QUICK:
             if aid in self.actions:
                 col.addWidget(self._card(self.actions[aid]))
-        quick_all = QPushButton("Queue the usual maintenance: check, keys, mirrors, update, clean")
+        quick_all = QPushButton("Queue usual maintenance")
         quick_all.setObjectName("primary")
+        quick_all.setToolTip("Queue check, key, mirror, update, and cleanup tasks")
         quick_all.clicked.connect(self.queue_usual)
         col.addWidget(quick_all)
         col.addStretch(1)
@@ -520,7 +532,7 @@ class Toolbox(QWidget):
             b.clicked.connect(lambda _=False, f=fn: f())
             row.addWidget(b)
         col.addLayout(row)
-        self.keep_going = QCheckBox("Go on after a failed step")
+        self.keep_going = QCheckBox("Continue on failure")
         col.addWidget(self.keep_going)
         self.run_button = QPushButton("Run queue", objectName="primary")
         self.run_button.clicked.connect(lambda: self.start_queue())

@@ -132,19 +132,19 @@ class RecoveryPageTests(unittest.TestCase):
         from PyQt6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
-    def make_window(self, live=False):
+    def make_window(self, live=False, home_probes=False):
         from sunshine_toolbox import gui
         calls = []
         def probe(command, timeout=20):
             calls.append(command)
             return 0, "snapper"
-        win = gui.Toolbox(CATS, ACTIONS, probe=probe, live=live)
+        win = gui.Toolbox(CATS, ACTIONS, probe=probe, live=live, home_probes=home_probes)
         win._async = lambda fn, then: then(fn())
         return win, calls
 
     def test_recovery_page_uses_only_unprivileged_backend_probe(self):
         from PyQt6.QtWidgets import QLabel
-        win, calls = self.make_window()
+        win, calls = self.make_window(home_probes=False)
         self.assertIn("recovery", win.page_keys)
         self.assertIn("not backup", win.findChild(QLabel, "recovery_disclaimer").text().lower())
         win.refresh_recovery()
@@ -152,17 +152,53 @@ class RecoveryPageTests(unittest.TestCase):
         self.assertIn("Snapper", win.snapshot_backend_label.text())
         win.close()
 
+    def test_home_opens_recovery_and_uses_only_backend_probe(self):
+        from PyQt6.QtWidgets import QPushButton
+        win, calls = self.make_window(home_probes=False)
+        win._async = lambda fn, then: then(fn())
+        summary = win.snapshot_backend_status()
+        self.assertIn("Snapper", summary)
+        self.assertEqual(calls, [["sunshine-snapshot", "backend"]])
+        button = win.findChild(QPushButton, "open_recovery")
+        self.assertIsNotNone(button)
+        button.click()
+        self.assertEqual(win.page_keys[win.nav.currentRow()], "recovery")
+        self.assertEqual(calls, [["sunshine-snapshot", "backend"], ["sunshine-snapshot", "backend"]])
+        win.close()
+
+    def test_home_content_does_not_force_horizontal_clipping(self):
+        win, _ = self.make_window(home_probes=False)
+        win.resize(1280, 800)
+        win.show()
+        self.app.processEvents()
+        home = win.pages.widget(win.page_keys.index("home"))
+        self.assertLessEqual(home.widget().width(), home.viewport().width())
+        win.close()
+
+    def test_navigation_and_queue_controls_fit_normal_window(self):
+        win, _ = self.make_window(home_probes=False)
+        win.resize(1280, 800)
+        win.show()
+        self.app.processEvents()
+        nav = win.nav
+        for row in range(nav.count()):
+            text = nav.item(row).text()
+            self.assertLessEqual(nav.fontMetrics().horizontalAdvance(text), nav.width() - 24, text)
+        self.assertLessEqual(win.keep_going.fontMetrics().horizontalAdvance(win.keep_going.text()) + 34,
+                             win.keep_going.width())
+        win.close()
+
     def test_recovery_routes_match_installed_and_live_modes(self):
         from PyQt6.QtWidgets import QPushButton
         from sunshine_toolbox import gui
-        installed, _ = self.make_window(live=False)
+        installed, _ = self.make_window(live=False, home_probes=False)
         installed_ids = {b.property("action-id") for b in installed.findChildren(QPushButton) if b.property("action-id")}
         self.assertIn("boot.repair", installed_ids)
         self.assertIn("doctor.check", installed_ids)
         self.assertNotIn("rescue.installed", installed_ids)
         installed.close()
 
-        live, _ = self.make_window(live=True)
+        live, _ = self.make_window(live=True, home_probes=False)
         live_ids = {b.property("action-id") for b in live.findChildren(QPushButton) if b.property("action-id")}
         self.assertIn("rescue.installed", live_ids)
         self.assertNotIn("boot.repair", live_ids)
