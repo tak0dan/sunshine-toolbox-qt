@@ -125,6 +125,50 @@ class SysToolTests(unittest.TestCase):
         self.assertEqual([open(p).read() for p in found], ["mine"])
 
 
+class RecoveryPageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def make_window(self, live=False):
+        from sunshine_toolbox import gui
+        calls = []
+        def probe(command, timeout=20):
+            calls.append(command)
+            return 0, "snapper"
+        win = gui.Toolbox(CATS, ACTIONS, probe=probe, live=live)
+        win._async = lambda fn, then: then(fn())
+        return win, calls
+
+    def test_recovery_page_uses_only_unprivileged_backend_probe(self):
+        from PyQt6.QtWidgets import QLabel
+        win, calls = self.make_window()
+        self.assertIn("recovery", win.page_keys)
+        self.assertIn("not backup", win.findChild(QLabel, "recovery_disclaimer").text().lower())
+        win.refresh_recovery()
+        self.assertEqual(calls, [["sunshine-snapshot", "backend"]])
+        self.assertIn("Snapper", win.snapshot_backend_label.text())
+        win.close()
+
+    def test_recovery_routes_match_installed_and_live_modes(self):
+        from PyQt6.QtWidgets import QPushButton
+        from sunshine_toolbox import gui
+        installed, _ = self.make_window(live=False)
+        installed_ids = {b.property("action-id") for b in installed.findChildren(QPushButton) if b.property("action-id")}
+        self.assertIn("boot.repair", installed_ids)
+        self.assertIn("doctor.check", installed_ids)
+        self.assertNotIn("rescue.installed", installed_ids)
+        installed.close()
+
+        live, _ = self.make_window(live=True)
+        live_ids = {b.property("action-id") for b in live.findChildren(QPushButton) if b.property("action-id")}
+        self.assertIn("rescue.installed", live_ids)
+        self.assertNotIn("boot.repair", live_ids)
+        live.close()
+
+
 class GuiTests(unittest.TestCase):
     """The window, offscreen: queueing, reordering and a real run of harmless user steps."""
 

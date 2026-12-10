@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog
                              QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import catalogue, cli, runner
+from .recovery import snapshot_backend_summary
 
 HISTORY = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "sunshine-toolbox" / "history.json"
 APP_CATALOGUES = [os.environ.get("SUNSHINE_APP_CATALOGUE", ""), "/usr/share/sunshine/catalogue.toml"]
@@ -80,15 +81,16 @@ class Bridge(QObject):
 
 
 class Toolbox(QWidget):
-    def __init__(self, categories, actions):
+    def __init__(self, categories, actions, probe=output, live=None):
         super().__init__()
         self.categories, self.actions = categories, actions
+        self.probe = probe
         self.queue: list[dict] = []
         self.workers: list[threading.Thread] = []
         self.bridge = Bridge(self)
         self.bridge.done.connect(lambda then, result: then(result))
         self.running = None
-        self.live = os.path.isdir("/run/archiso")
+        self.live = os.path.isdir("/run/archiso") if live is None else bool(live)
         self.setWindowTitle("Sunshine Toolbox")
         self.setObjectName("root")
         self.resize(1180, 760)
@@ -109,6 +111,8 @@ class Toolbox(QWidget):
 
         self.page_keys = []
         self._add_page("home", "🏠  Home", self._home_page())
+        self.recovery_page = self._recovery_page()
+        self._add_page("recovery", "🛟  Recover", self.recovery_page)
         for cat in categories:
             if cat["id"] == "services":
                 continue
@@ -145,6 +149,72 @@ class Toolbox(QWidget):
             self.load_apps()
         if key == "history":
             self.load_history()
+        if key == "recovery":
+            self.refresh_recovery()
+
+    def _recovery_action(self, action_id, title=None):
+        action = self.actions.get(action_id)
+        if not action:
+            return None
+        button = QPushButton(title or action.title)
+        button.setProperty("action-id", action_id)
+        button.setObjectName("primary" if action_id in {"doctor.fix", "rescue.installed"} else "")
+        button.setEnabled(not action.missing() and (action.live or not self.live))
+        button.clicked.connect(lambda _=False, aid=action_id: self.enqueue(aid))
+        return button
+
+    def _recovery_page(self):
+        page = QWidget()
+        col = QVBoxLayout(page)
+        col.setContentsMargins(20, 16, 20, 12)
+        col.addWidget(label("Recover this computer", "h1"))
+        col.addWidget(label("Check restore points, diagnose a problem, or choose the repair route for this session.", "muted"))
+
+        status = QFrame(objectName="card")
+        status_col = QVBoxLayout(status)
+        status_col.setContentsMargins(16, 12, 16, 12)
+        status_col.addWidget(label("Restore points", "section"))
+        self.snapshot_backend_label = label("Checking configuration…", "muted")
+        self.snapshot_backend_label.setObjectName("snapshot_backend")
+        status_col.addWidget(self.snapshot_backend_label)
+        self.recovery_disclaimer = label(
+            "Restore points are not backups. They may not include your home files; keep a separate backup of important data.",
+            "muted")
+        self.recovery_disclaimer.setObjectName("recovery_disclaimer")
+        status_col.addWidget(self.recovery_disclaimer)
+        refresh = QPushButton("Refresh status")
+        refresh.clicked.connect(self.refresh_recovery)
+        status_col.addWidget(refresh, 0, Qt.AlignmentFlag.AlignLeft)
+        col.addWidget(status)
+
+        if self.live:
+            col.addWidget(label("Live USB session", "section"))
+            col.addWidget(label("Use Rescue to find and repair the Sunshine system on your disk. This live session cannot report that system’s restore points.", "muted"))
+            rescue = self._recovery_action("rescue.installed", "Find and repair an installed system")
+            if rescue:
+                col.addWidget(rescue)
+        else:
+            col.addWidget(label("Check and repair", "section"))
+            for action_id in ("doctor.check", "doctor.fix", "snapshot.status", "snapshot.browse", "snapshot.create", "boot.repair"):
+                button = self._recovery_action(action_id)
+                if button:
+                    col.addWidget(button)
+        col.addStretch(1)
+        return self._scroll(page)
+
+    def refresh_recovery(self):
+        if self.live:
+            self.snapshot_backend_label.setText("Restore point status is available from the installed Sunshine system.")
+            return
+
+        def loaded(result):
+            if isinstance(result, Exception):
+                rc, text = 127, ""
+            else:
+                rc, text = result
+            self.snapshot_backend_label.setText(snapshot_backend_summary(rc, text))
+
+        self._async(lambda: self.probe(["sunshine-snapshot", "backend"], timeout=20), loaded)
 
     def _scroll(self, inner):
         area = QScrollArea()
