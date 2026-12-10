@@ -305,7 +305,7 @@ class Toolbox(QWidget):
                 col.addWidget(rescue)
         else:
             col.addWidget(label("Check and repair", "section"))
-            for action_id in ("doctor.check", "doctor.fix", "snapshot.status", "snapshot.browse", "snapshot.create", "boot.repair"):
+            for action_id in ("doctor.check", "doctor.fix", "snapshot.status", "snapshot.list", "snapshot.changes", "snapshot.browse", "snapshot.create", "boot.repair"):
                 button = self._action_card(action_id)
                 if button:
                     col.addWidget(button)

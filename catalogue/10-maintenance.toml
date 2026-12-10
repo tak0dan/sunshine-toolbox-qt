@@ -136,6 +136,19 @@ title = "Restore points"
   root = true
   requires = ["sunshine-snapshot"]
   [[section.action]]
+  id = "snapshot.list"
+  title = "List restore points"
+  description = "Shows every restore point with its number and date in the log. Changes nothing."
+  run = [["sunshine-snapshot", "list"]]
+  requires = ["sunshine-snapshot"]
+  [[section.action]]
+  id = "snapshot.changes"
+  title = "Preview what changed between two points"
+  description = "Lists the files that differ between two restore point numbers (Snapper only). Changes nothing."
+  run = [["sunshine-snapshot", "changes", "{first}", "{second}"]]
+  params = { first = "number", second = "number" }
+  requires = ["sunshine-snapshot"]
+  [[section.action]]
   id = "snapshot.browse"
   title = "Browse and restore"
   description = "Btrfs Assistant (btrfs) or Timeshift, whichever this system uses."

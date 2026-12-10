@@ -159,7 +159,7 @@ class CatalogueTests(unittest.TestCase):
         self.assertIn("GameMode group membership", ACTIONS["gaming.setup"].description)
 
     def test_every_action_builds(self):
-        sample = {"unit": "sshd.service", "packages": ["vim"], "username": "u", "group": "wheel", "kernel": "linux-zen", "seconds": "5", "level": "5", "label": "x", "desktop": "xfce"}
+        sample = {"unit": "sshd.service", "packages": ["vim"], "username": "u", "group": "wheel", "kernel": "linux-zen", "first": "1", "second": "2", "seconds": "5", "level": "5", "label": "x", "desktop": "xfce"}
         for a in ACTIONS.values():
             params = {k: sample[k] for k in a.placeholders()}
             catalogue.build(a, params)
@@ -446,6 +446,16 @@ class WarningCodeTests(unittest.TestCase):
                     for i, c in (("t.check", ["sh", "-c", f"exit {code}"]), ("t.next", ["true"]))}
             res = runner.run_steps(runner.plan([{"id": i} for i in acts], acts), out=io.StringIO(), live=False)
             self.assertEqual([r["rc"] for r in res], expected)
+
+
+class RestorePointActionTests(unittest.TestCase):
+    def test_list_and_preview_are_numeric_only_and_go_through_polkit(self):
+        self.assertTrue(ACTIONS["snapshot.list"].root)
+        self.assertEqual(catalogue.build(ACTIONS["snapshot.changes"], {"first": "3", "second": "7"}),
+                         [["sunshine-snapshot", "changes", "3", "7"]])
+        for bad in ("-1", "1..2", "x"):
+            with self.assertRaises(catalogue.CatalogueError):
+                catalogue.build(ACTIONS["snapshot.changes"], {"first": bad, "second": "7"})
 
 
 if __name__ == "__main__":
