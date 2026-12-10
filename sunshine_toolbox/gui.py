@@ -112,6 +112,7 @@ class Toolbox(QWidget):
 
         self.page_keys = []
         self._add_page("home", "🏠  Home", self._home_page())
+        self._add_page("start", "🚀  Get started", self._get_started_page())
         self.recovery_page = self._recovery_page()
         self._add_page("recovery", "🛟  Recover", self.recovery_page)
         nav_titles = {"components": "Components", "settings": "Settings", "gaming": "Games",
@@ -155,7 +156,7 @@ class Toolbox(QWidget):
         if key == "recovery":
             self.refresh_recovery()
 
-    def _recovery_action(self, action_id, title=None):
+    def _action_card(self, action_id, title=None, button_name=None):
         action = self.actions.get(action_id)
         if not action:
             return None
@@ -175,13 +176,39 @@ class Toolbox(QWidget):
 
         button = QPushButton("Add to queue")
         button.setProperty("action-id", action_id)
-        button.setObjectName("primary" if action_id in {"doctor.fix", "rescue.installed"} else "")
+        button.setObjectName(button_name or ("primary" if action_id in {"doctor.fix", "rescue.installed"} else ""))
         button.setEnabled(not missing and (action.live or not self.live))
         if not missing and self.live and not action.live:
             button.setToolTip("This action is not available in a live session.")
         button.clicked.connect(lambda _=False, aid=action_id: self.enqueue(aid))
         row.addWidget(button)
         return card
+
+    def _get_started_page(self):
+        page = QWidget()
+        col = QVBoxLayout(page)
+        col.setContentsMargins(20, 16, 20, 12)
+        col.addWidget(label("Set up Sunshine OS", "h1"))
+        col.addWidget(label("Choose a starting point. Nothing changes until you review and run the queue.", "muted"))
+        col.addWidget(label("Check and recover", "section"))
+        col.addWidget(self._action_card("doctor.check", "Check this computer"))
+        recovery = QPushButton("Open recovery tools")
+        recovery.setObjectName("start_recovery")
+        recovery.clicked.connect(lambda: self.show_page("recovery"))
+        col.addWidget(recovery, 0, Qt.AlignmentFlag.AlignLeft)
+        col.addWidget(label("Set up and find things", "section"))
+        game = self._action_card("gaming.setup", "Set up games", "start_games")
+        if game:
+            col.addWidget(game)
+        network = self._action_card("fix.network", "Troubleshoot the network", "start_network")
+        if network:
+            col.addWidget(network)
+        apps = QPushButton("Find applications")
+        apps.setObjectName("start_apps")
+        apps.clicked.connect(lambda: self.show_page("apps"))
+        col.addWidget(apps, 0, Qt.AlignmentFlag.AlignLeft)
+        col.addStretch(1)
+        return self._scroll(page)
 
     def _recovery_page(self):
         page = QWidget()
@@ -211,16 +238,16 @@ class Toolbox(QWidget):
             col.addWidget(label("Live USB session", "section"))
             col.addWidget(label("Use Rescue to find and repair the Sunshine system on your disk. This live session cannot report that system’s restore points.", "muted"))
             col.addWidget(label("Health check examines the live USB session itself.", "muted"))
-            health = self._recovery_action("doctor.check", "Check this live session")
+            health = self._action_card("doctor.check", "Check this live session")
             if health:
                 col.addWidget(health)
-            rescue = self._recovery_action("rescue.installed", "Find and repair an installed system")
+            rescue = self._action_card("rescue.installed", "Find and repair an installed system")
             if rescue:
                 col.addWidget(rescue)
         else:
             col.addWidget(label("Check and repair", "section"))
             for action_id in ("doctor.check", "doctor.fix", "snapshot.status", "snapshot.browse", "snapshot.create", "boot.repair"):
-                button = self._recovery_action(action_id)
+                button = self._action_card(action_id)
                 if button:
                     col.addWidget(button)
         col.addStretch(1)

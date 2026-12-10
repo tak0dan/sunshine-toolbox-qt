@@ -6,6 +6,55 @@ from sunshine_toolbox import catalogue, cli, runner
 CATS, ACTIONS = catalogue.load()
 
 
+class GetStartedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_start_page_survives_missing_catalogue_actions(self):
+        from sunshine_toolbox import gui
+        actions = dict(ACTIONS)
+        del actions["doctor.check"]
+        win = gui.Toolbox(CATS, actions, home_probes=False)
+        self.assertIn("start", win.page_keys)
+        win.close()
+
+    def test_visit_is_inert_and_workflows_only_queue_actions(self):
+        from dataclasses import replace
+        from PyQt6.QtWidgets import QPushButton
+        from sunshine_toolbox import gui
+        actions = dict(ACTIONS)
+        actions["gaming.setup"] = replace(ACTIONS["gaming.setup"], requires=[])
+        win = gui.Toolbox(CATS, actions, home_probes=False)
+        self.assertIn("start", win.page_keys)
+        win.show_page("start")
+        self.assertEqual(win.queue, [])
+
+        apps = win.findChild(QPushButton, "start_apps")
+        apps.click()
+        self.assertEqual(win.page_keys[win.nav.currentRow()], "apps")
+        self.assertEqual(win.queue, [])
+
+        win.show_page("start")
+        games = win.findChild(QPushButton, "start_games")
+        games.click()
+        self.assertEqual([item["id"] for item in win.queue], ["gaming.setup"])
+        win.clear_queue()
+
+        network = win.findChild(QPushButton, "start_network")
+        network.click()
+        self.assertEqual([item["id"] for item in win.queue], ["fix.network"])
+        win.clear_queue()
+
+        recovery = win.findChild(QPushButton, "start_recovery")
+        recovery.click()
+        self.assertEqual(win.page_keys[win.nav.currentRow()], "recovery")
+        self.assertEqual(win.queue, [])
+        win.close()
+
+
 class RecoverySummaryTests(unittest.TestCase):
     def test_known_backends_get_plain_language_labels(self):
         from sunshine_toolbox.recovery import snapshot_backend_summary
