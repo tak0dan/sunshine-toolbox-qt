@@ -11,12 +11,15 @@ title = "Whole system"
   title = "Health check"
   description = "Identity, boot, packages, disks, snapshots and services. Changes nothing."
   run = [["sunshine-doctor"]]
+  root = true
+  requires = ["sunshine-doctor"]
   live = true
   [[section.action]]
   id = "doctor.fix"
   title = "Health check and repair"
   description = "Also repairs what is safe to repair; it never removes your files or packages."
   run = [["sunshine-doctor", "--fix"]]
+  requires = ["sunshine-doctor"]
   live = true
   [[section.action]]
   id = "rescue.installed"
@@ -87,6 +90,7 @@ title = "Boot"
   run = [["sunshine-boot-repair"]]
   root = false
   terminal = true
+  requires = ["sunshine-boot-repair"]
   [[section.action]]
   id = "boot.initramfs"
   title = "Rebuild the initramfs"

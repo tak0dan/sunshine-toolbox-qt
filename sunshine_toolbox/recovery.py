@@ -6,7 +6,7 @@ def snapshot_backend_summary(return_code: int, output: str) -> str:
     if return_code != 0:
         return "Restore point status is unavailable."
 
-    backend = output.strip().lower()
+    backend = output.strip()
     if backend == "snapper":
         return "Configured with Snapper. Run a restore point check before relying on it."
     if backend == "timeshift":

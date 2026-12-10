@@ -132,6 +132,7 @@ title = "Restore points"
   title = "Restore point status"
   description = "Which backend this system uses and whether it works."
   run = [["sunshine-snapshot", "status"]]
+  root = true
   requires = ["sunshine-snapshot"]
   [[section.action]]
   id = "snapshot.browse"

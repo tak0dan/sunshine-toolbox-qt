@@ -17,6 +17,8 @@ class RecoverySummaryTests(unittest.TestCase):
         from sunshine_toolbox.recovery import snapshot_backend_summary
         self.assertIn("not configured", snapshot_backend_summary(0, ""))
         self.assertIn("could not be identified", snapshot_backend_summary(0, "new-backend"))
+        self.assertIn("could not be identified", snapshot_backend_summary(0, "Snapper"))
+        self.assertIn("could not be identified", snapshot_backend_summary(0, "TIMESHIFT"))
         self.assertIn("unavailable", snapshot_backend_summary(127, "snapper"))
 
 
@@ -27,6 +29,13 @@ class CatalogueTests(unittest.TestCase):
         for needed in ("update.system", "mirrors.arch", "pacman.keys", "clean.cache", "clean.orphans", "pacman.reinstall-native", "reset.bash",
                        "dns.cloudflare", "service.enable", "kernel.install", "grub.timeout", "diag.report", "containers.docker", "firewall.ufw"):
             self.assertIn(needed, ACTIONS)
+
+    def test_recovery_actions_declare_commands_and_privilege(self):
+        self.assertIn("sunshine-doctor", ACTIONS["doctor.check"].requires)
+        self.assertIn("sunshine-doctor", ACTIONS["doctor.fix"].requires)
+        self.assertTrue(ACTIONS["doctor.check"].root)
+        self.assertIn("sunshine-boot-repair", ACTIONS["boot.repair"].requires)
+        self.assertTrue(ACTIONS["snapshot.status"].root)
 
     def test_every_action_builds(self):
         sample = {"unit": "sshd.service", "packages": ["vim"], "username": "u", "group": "wheel", "kernel": "linux-zen", "seconds": "5", "level": "5", "label": "x", "desktop": "xfce"}
@@ -166,6 +175,29 @@ class RecoveryPageTests(unittest.TestCase):
         self.assertEqual(calls, [["sunshine-snapshot", "backend"], ["sunshine-snapshot", "backend"]])
         win.close()
 
+    def test_installed_home_startup_uses_only_backend_probe(self):
+        import time
+        win, calls = self.make_window(live=False, home_probes=True)
+        deadline = time.monotonic() + 2
+        while not calls and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertEqual(calls, [["sunshine-snapshot", "backend"]])
+        self.app.processEvents()
+        self.assertIn("Snapper", win.status_labels["snapshots"].text())
+        win.close()
+
+    def test_live_home_never_labels_live_backend_as_installed_status(self):
+        import time
+        win, calls = self.make_window(live=True, home_probes=True)
+        deadline = time.monotonic() + 2
+        while "checking" in win.status_labels["snapshots"].text().lower() and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertEqual(calls, [])
+        self.assertIn("live session", win.status_labels["snapshots"].text().lower())
+        win.close()
+
     def test_home_content_does_not_force_horizontal_clipping(self):
         win, _ = self.make_window(home_probes=False)
         win.resize(1280, 800)
@@ -173,6 +205,21 @@ class RecoveryPageTests(unittest.TestCase):
         self.app.processEvents()
         home = win.pages.widget(win.page_keys.index("home"))
         self.assertLessEqual(home.widget().width(), home.viewport().width())
+        win.close()
+
+    def test_recovery_view_fits_compact_window_without_overlapping_queue(self):
+        from PyQt6.QtWidgets import QFrame
+        from sunshine_toolbox import gui
+        win, _ = self.make_window(home_probes=False)
+        win.resize(960, 600)
+        win.setStyleSheet(gui.STYLE)
+        win.show_page("recovery")
+        win.show()
+        self.app.processEvents()
+        page = win.pages.widget(win.page_keys.index("recovery"))
+        self.assertLessEqual(page.widget().width(), page.viewport().width())
+        queue = win.findChild(QFrame, "side")
+        self.assertLessEqual(queue.geometry().right(), win.rect().right())
         win.close()
 
     def test_navigation_and_queue_controls_fit_normal_window(self):
@@ -188,6 +235,28 @@ class RecoveryPageTests(unittest.TestCase):
                              win.keep_going.width())
         win.close()
 
+    def test_recovery_explains_actions_and_disables_missing_commands(self):
+        from dataclasses import replace
+        from PyQt6.QtWidgets import QLabel, QPushButton
+        from sunshine_toolbox import gui
+        actions = dict(ACTIONS)
+        actions["boot.repair"] = replace(ACTIONS["boot.repair"], requires=["missing-sunshine-boot-repair"])
+        win = gui.Toolbox(CATS, actions, probe=lambda command, timeout=20: (0, "snapper"), live=False, home_probes=False)
+        descriptions = {widget.text() for widget in win.recovery_page.findChildren(QLabel)}
+        self.assertTrue(any(text.startswith("Reinstall GRUB and rebuild the boot files.") for text in descriptions))
+        repair = next(button for button in win.recovery_page.findChildren(QPushButton)
+                      if button.property("action-id") == "boot.repair")
+        self.assertFalse(repair.isEnabled())
+        self.assertTrue(any("missing-sunshine-boot-repair" in text for text in descriptions))
+        win.close()
+
+        actions = dict(ACTIONS)
+        del actions["boot.repair"]
+        win = gui.Toolbox(CATS, actions, probe=lambda command, timeout=20: (0, "snapper"), live=False, home_probes=False)
+        self.assertFalse(any(button.property("action-id") == "boot.repair"
+                             for button in win.recovery_page.findChildren(QPushButton)))
+        win.close()
+
     def test_recovery_routes_match_installed_and_live_modes(self):
         from PyQt6.QtWidgets import QPushButton
         from sunshine_toolbox import gui
@@ -201,6 +270,8 @@ class RecoveryPageTests(unittest.TestCase):
         live, _ = self.make_window(live=True, home_probes=False)
         live_ids = {b.property("action-id") for b in live.findChildren(QPushButton) if b.property("action-id")}
         self.assertIn("rescue.installed", live_ids)
+        self.assertIn("doctor.check", live_ids)
+        self.assertNotIn("doctor.fix", live_ids)
         self.assertNotIn("boot.repair", live_ids)
         live.close()
 

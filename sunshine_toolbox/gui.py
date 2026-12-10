@@ -159,12 +159,29 @@ class Toolbox(QWidget):
         action = self.actions.get(action_id)
         if not action:
             return None
-        button = QPushButton(title or action.title)
+        card = QFrame(objectName="card")
+        row = QHBoxLayout(card)
+        row.setContentsMargins(12, 8, 12, 8)
+        details = QVBoxLayout()
+        action_title = label(title or action.title)
+        action_title.setStyleSheet("font-weight: bold;")
+        details.addWidget(action_title)
+        description = action.description
+        missing = action.missing()
+        if missing:
+            description += "\nUnavailable: requires " + ", ".join(missing)
+        details.addWidget(label(description, "muted"))
+        row.addLayout(details, 1)
+
+        button = QPushButton("Add to queue")
         button.setProperty("action-id", action_id)
         button.setObjectName("primary" if action_id in {"doctor.fix", "rescue.installed"} else "")
-        button.setEnabled(not action.missing() and (action.live or not self.live))
+        button.setEnabled(not missing and (action.live or not self.live))
+        if not missing and self.live and not action.live:
+            button.setToolTip("This action is not available in a live session.")
         button.clicked.connect(lambda _=False, aid=action_id: self.enqueue(aid))
-        return button
+        row.addWidget(button)
+        return card
 
     def _recovery_page(self):
         page = QWidget()
@@ -193,6 +210,10 @@ class Toolbox(QWidget):
         if self.live:
             col.addWidget(label("Live USB session", "section"))
             col.addWidget(label("Use Rescue to find and repair the Sunshine system on your disk. This live session cannot report that system’s restore points.", "muted"))
+            col.addWidget(label("Health check examines the live USB session itself.", "muted"))
+            health = self._recovery_action("doctor.check", "Check this live session")
+            if health:
+                col.addWidget(health)
             rescue = self._recovery_action("rescue.installed", "Find and repair an installed system")
             if rescue:
                 col.addWidget(rescue)
@@ -221,6 +242,11 @@ class Toolbox(QWidget):
 
     def snapshot_backend_status(self):
         return snapshot_backend_summary(*self.probe(["sunshine-snapshot", "backend"], timeout=20))
+
+    def home_snapshot_status(self):
+        if self.live:
+            return "The live session cannot check restore points on the installed system. Open Recover and choose Rescue."
+        return self.snapshot_backend_status()
 
     def _scroll(self, inner):
         area = QScrollArea()
@@ -334,7 +360,7 @@ class Toolbox(QWidget):
         probes = [("kernel", "Kernel", lambda: output(["uname", "-r"])[1]),
                   ("disk", "Free space", lambda: f"{shutil.disk_usage('/').free / 1e9:.1f} GB of {shutil.disk_usage('/').total / 1e9:.0f} GB"),
                   ("updates", "Updates", self._count_updates),
-                  ("snapshots", "Restore points", self.snapshot_backend_status),
+                  ("snapshots", "Restore points", self.home_snapshot_status),
                   ("failed", "Failed services", lambda: self._failed()),
                   ("orphans", "Unused packages", lambda: str(len(output(["pacman", "-Qtdq"])[1].split())))]
         for i, (key, title, fn) in enumerate(probes):
