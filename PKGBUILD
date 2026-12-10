@@ -1,6 +1,6 @@
 # Maintainer: tak0dan
 pkgname=sunshine-toolbox
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="Queueable maintenance, repair and setup tools of Sunshine OS (PyQt6)"
 arch=('any')
