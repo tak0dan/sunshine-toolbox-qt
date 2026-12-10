@@ -114,6 +114,7 @@ class Toolbox(QWidget):
         self.page_keys = []
         self._add_page("home", "🏠  Home", self._home_page())
         self._add_page("start", "🚀  Get started", self._get_started_page())
+        self._add_page("healthy", "💚  Keep healthy", self._healthy_page())
         self.recovery_page = self._recovery_page()
         self._add_page("recovery", "🛟  Recover", self.recovery_page)
         self.network_page = self._network_page()
@@ -215,6 +216,45 @@ class Toolbox(QWidget):
         col.addWidget(apps, 0, Qt.AlignmentFlag.AlignLeft)
         col.addStretch(1)
         return self._scroll(page)
+
+    def _healthy_page(self):
+        page = QWidget()
+        col = QVBoxLayout(page)
+        col.setContentsMargins(20, 16, 20, 12)
+        col.addWidget(label("Keep healthy", "h1"))
+        col.addWidget(label("A safe update runs three steps in order. A blocker or a failed step stops the rest; warnings are shown and the update goes on.", "muted"))
+        for number, (action_id, text) in enumerate((("update.preflight", "Check that updating is safe"),
+                                                    ("update.system", "Update, with restore points where they are configured"),
+                                                    ("doctor.check", "Check the computer's health afterwards")), 1):
+            card = self._action_card(action_id, f"{number}. {text}")
+            if card:
+                col.addWidget(card)
+        safe = QPushButton("Queue safe update", objectName="primary")
+        safe.setProperty("action-id", "safe-update")
+        safe.setEnabled(all(self._usable(i) for i in ("update.preflight", "update.system")) and not self.live)
+        safe.clicked.connect(self.queue_safe_update)
+        col.addWidget(safe, 0, Qt.AlignmentFlag.AlignLeft)
+        col.addWidget(label("If something goes wrong", "section"))
+        recover = QPushButton("Open recovery tools")
+        recover.setObjectName("healthy_recovery")
+        recover.clicked.connect(lambda: self.show_page("recovery"))
+        col.addWidget(recover, 0, Qt.AlignmentFlag.AlignLeft)
+        col.addStretch(1)
+        return self._scroll(page)
+
+    def _usable(self, action_id):
+        action = self.actions.get(action_id)
+        return bool(action) and not action.missing() and (action.live or not self.live)
+
+    def queue_safe_update(self):
+        """The check must come first, so earlier copies of these steps are moved, and a blocker must stop the update."""
+        if self.running is not None:
+            return
+        steps = [i for i in ("update.preflight", "update.system", "doctor.check") if self._usable(i)]
+        self.queue = [q for q in self.queue if q["id"] not in steps]
+        self.keep_going.setChecked(False)
+        for action_id in steps:
+            self.enqueue(action_id)
 
     def _network_page(self):
         page = QWidget()

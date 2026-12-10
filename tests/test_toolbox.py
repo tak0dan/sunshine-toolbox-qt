@@ -458,5 +458,27 @@ class RestorePointActionTests(unittest.TestCase):
                 catalogue.build(ACTIONS["snapshot.changes"], {"first": bad, "second": "7"})
 
 
+class KeepHealthyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_safe_update_orders_the_check_first_and_stops_on_failure(self):
+        from dataclasses import replace
+        from sunshine_toolbox import gui
+        acts = dict(ACTIONS)
+        for i in ("update.preflight", "update.system", "doctor.check"):
+            acts[i] = replace(ACTIONS[i], requires=[])
+        win = gui.Toolbox(CATS, acts, live=False, home_probes=False)
+        win.enqueue("update.system")
+        win.keep_going.setChecked(True)
+        win.queue_safe_update()
+        self.assertEqual([q["id"] for q in win.queue], ["update.preflight", "update.system", "doctor.check"])
+        self.assertFalse(win.keep_going.isChecked())
+        win.close()
+
+
 if __name__ == "__main__":
     unittest.main()
