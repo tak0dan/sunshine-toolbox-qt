@@ -39,6 +39,7 @@ Origin: `https://github.com/tak0dan/sunshine-toolbox-qt.git`
 - This branch completes the first recovery-focused slice. Design stages 2–5 remain follow-on work: update/preflight progress, a post-install Get Started flow, network status/troubleshooting, combined GPU/game recommendations, and a privacy-reviewed local diagnostics preview after the known support-report redaction issues are fixed.
 - The current restore action still opens Sunshine's selected Snapper/Btrfs Assistant or Timeshift interface. The UI does not yet list points or show a change preview inside the Center.
 - No newcomer usability study was run. The report's design claims are not user-study evidence.
+- Deferred minor polish from final review: the Home recovery shortcut is not orange-highlighted, and Refresh status remains visible in live mode although it only repeats the live-session explanation.
 
 ## Questions for the user
 
