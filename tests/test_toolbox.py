@@ -6,6 +6,20 @@ from sunshine_toolbox import catalogue, cli, runner
 CATS, ACTIONS = catalogue.load()
 
 
+class RecoverySummaryTests(unittest.TestCase):
+    def test_known_backends_get_plain_language_labels(self):
+        from sunshine_toolbox.recovery import snapshot_backend_summary
+        self.assertIn("Snapper", snapshot_backend_summary(0, "snapper\n"))
+        self.assertIn("Timeshift", snapshot_backend_summary(0, "timeshift\n"))
+        self.assertIn("switched off", snapshot_backend_summary(0, "none\n"))
+
+    def test_unknown_or_failed_probe_is_reported_as_unavailable(self):
+        from sunshine_toolbox.recovery import snapshot_backend_summary
+        self.assertIn("not configured", snapshot_backend_summary(0, ""))
+        self.assertIn("could not be identified", snapshot_backend_summary(0, "new-backend"))
+        self.assertIn("unavailable", snapshot_backend_summary(127, "snapper"))
+
+
 class CatalogueTests(unittest.TestCase):
     def test_parity_areas_present(self):
         have = {c["id"] for c in CATS}
