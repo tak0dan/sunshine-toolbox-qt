@@ -61,8 +61,17 @@ QMessageBox, QInputDialog, QDialog { background: #1d1526; }
 """
 
 
+class WrapLabel(QLabel):
+    """A wrapped label that keeps the height its text needs; scrolled pages would otherwise squeeze it and cut lines off."""
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.wordWrap():
+            self.setMinimumHeight(self.heightForWidth(self.width()))
+
+
 def label(text, name=None, wrap=True):
-    w = QLabel(text)
+    w = WrapLabel(text)
     w.setWordWrap(wrap)
     w.setTextFormat(Qt.TextFormat.PlainText)
     if name:
@@ -220,7 +229,7 @@ class Toolbox(QWidget):
         visuals.setObjectName("start_visuals")
         visuals.setEnabled(shutil.which(VISUALS_COMMAND[0]) is not None)
         if not visuals.isEnabled():
-            visuals.setText("Choose sun visuals (needs sunshine-visuals-gui)")
+            visuals.setText("Sun visuals (not installed)")
         visuals.clicked.connect(lambda: QProcess.startDetached(VISUALS_COMMAND[0], VISUALS_COMMAND[1:]))
         col.addWidget(visuals, 0, Qt.AlignmentFlag.AlignLeft)
         col.addStretch(1)

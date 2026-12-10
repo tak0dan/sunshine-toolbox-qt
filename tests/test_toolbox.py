@@ -502,5 +502,33 @@ class VisualsButtonTests(unittest.TestCase):
             win.close()
 
 
+class CompactLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_pages_neither_cut_text_nor_scroll_sideways_at_the_smallest_size(self):
+        from PyQt6.QtWidgets import QLabel
+        from sunshine_toolbox import gui
+        self.app.setStyleSheet(gui.STYLE)
+        self.addCleanup(self.app.setStyleSheet, "")
+        for live in (False, True):
+            win = gui.Toolbox(CATS, ACTIONS, probe=lambda c, timeout=20: (0, "snapper"), live=live, home_probes=False)
+            win._async = lambda fn, then: then(fn())
+            win.resize(960, 600)
+            win.show()
+            for key in ("start", "healthy", "recovery", "network"):
+                win.show_page(key)
+                for _ in range(5):
+                    self.app.processEvents()
+                page = win.pages.widget(win.page_keys.index(key))
+                self.assertLessEqual(page.widget().minimumSizeHint().width(), page.viewport().width(), key)
+                for text in page.widget().findChildren(QLabel):
+                    if text.wordWrap() and text.isVisible():
+                        self.assertGreaterEqual(text.height(), text.heightForWidth(text.width()), (key, text.text()))
+            win.close()
+
 if __name__ == "__main__":
     unittest.main()
