@@ -1,7 +1,9 @@
 # Sunshine Center: Garuda tools comparison and design
 
-Date: 2026-12-10  
-Scope: user-facing system tools in `sunshine-tools-gui` (the Qt toolbox repository, cloned for this task).  
+Date: 2026-12-10
+
+Scope: user-facing system tools in `sunshine-tools-gui` (the Qt toolbox repository, cloned for this task).
+
 Evidence: Sunshine source in sibling `repos/`; Garuda official Toolbox source at `https://gitlab.com/garuda-linux/applications/toolbox` (checkout `51501ad8528f7937142434256c9c3d5214b9d623`) and official Garuda application documentation. Source inspection is not runtime proof.
 
 ## Intent
