@@ -46,7 +46,7 @@ QFrame#side QLabel { background: transparent; }
 QPushButton { background: #3a2a47; border: 1px solid #6a4f74; border-radius: 6px; padding: 6px 14px; }
 QPushButton:hover { background: #4a3659; border-color: #ffb86b; }
 QPushButton:disabled { background: #2a2033; color: #8b7a8f; border-color: #3d2f48; }
-QPushButton#primary { background: #ffb86b; color: #2a1a0e; border: 0; font-weight: bold; padding: 9px 16px; }
+QPushButton#primary, QPushButton#open_recovery { background: #ffb86b; color: #2a1a0e; border: 0; font-weight: bold; padding: 9px 16px; }
 QPushButton#primary:disabled { background: #5a4a3a; color: #b9a995; }
 QLineEdit, QPlainTextEdit, QTableWidget, QTreeWidget, QListWidget { background: #271c31; border: 1px solid #3a2a47; border-radius: 6px; selection-background-color: #ffb86b; selection-color: #2a1a0e; }
 QHeaderView::section { background: #3a2a47; color: #f6ead6; border: 0; padding: 6px; }
@@ -339,6 +339,8 @@ class Toolbox(QWidget):
         status_col.addWidget(self.recovery_disclaimer)
         refresh = QPushButton("Refresh status")
         refresh.clicked.connect(self.refresh_recovery)
+        refresh.setObjectName("refresh_recovery")
+        refresh.setVisible(not self.live)
         status_col.addWidget(refresh, 0, Qt.AlignmentFlag.AlignLeft)
         col.addWidget(status)
 
