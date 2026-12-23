@@ -1,3 +1,5 @@
+[English](README.md) | [Українська](README.uk.md) | [Español](README.es.md) | [Français](README.fr.md)
+
 # Sunshine Toolbox
 
 Maintenance, repair and setup for Sunshine OS in one window, written from scratch in Python (PyQt6). It offers the areas of the Garuda
