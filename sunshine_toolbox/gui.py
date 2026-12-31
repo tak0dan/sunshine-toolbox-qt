@@ -1,4 +1,4 @@
-"""The window: pages on the left, actions in the middle, the queue on the right; a run view with live progress."""
+"""The window: grouped pages on the left, tools in the middle, the queue on the right when it holds something; a run view with live progress."""
 from __future__ import annotations
 
 import getpass
@@ -12,13 +12,14 @@ import time
 import tomllib
 from pathlib import Path
 
+from PyQt6 import sip
 from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QFontDatabase, QIcon, QTextCursor
+from PyQt6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QTextCursor
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
-                             QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-                             QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                             QComboBox, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+                             QScrollArea, QSlider, QStackedWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from . import catalogue, cli, runner
+from . import catalogue, cli, runner, theme
 from .network import parse_nmcli_devices
 from .recovery import snapshot_backend_summary
 
@@ -26,39 +27,18 @@ HISTORY = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) /
 APP_CATALOGUES = [os.environ.get("SUNSHINE_APP_CATALOGUE", ""), "/usr/share/sunshine/catalogue.toml"]
 # the visuals chooser is a separate command (sunshine-visuals-gui); the button only starts it
 VISUALS_COMMAND = ["sunshine-visuals-gui"]
-QUICK = ["update.preflight", "pacman.keys", "mirrors.arch", "update.system", "clean.cache", "doctor.check"]
+USUAL = ["update.preflight", "pacman.keys", "mirrors.arch", "update.system", "clean.cache", "doctor.check"]
+# navigation: group heading, then (page key, title); a heading has no page of its own
+NAV = [(None, [("home", "Home")]),
+       ("Care", [("update", "Update and clean"), ("recovery", "Fix and recover"), ("diagnostics", "Reports")]),
+       ("System", [("network", "Network"), ("kernels", "Kernels and boot"), ("services", "Services"), ("settings", "Settings"), ("components", "Components")]),
+       ("Software", [("apps", "Apps"), ("gaming", "Games")]),
+       ("More", [("configs", "Config reset"), ("history", "History")])]
+# older page names (other tools may still pass them to --page)
+ALIASES = {"start": "home", "healthy": "home", "maintenance": "update", "repair": "recovery", "bootopts": "kernels"}
 
-# one dark palette for the whole window (the same as the installer); nothing is left to the desktop theme's translucency
-STYLE = """
-QWidget { background: #1d1526; color: #f6ead6; font-size: 14px; }
-QLabel { background: transparent; }
-QListWidget#nav { background: #17101f; border: 0; padding: 6px; font-size: 15px; outline: 0; }
-QListWidget#nav::item { padding: 10px 12px; border-radius: 8px; }
-QListWidget#nav::item:selected { background: #ffb86b; color: #2a1a0e; }
-QLabel#h1 { font-size: 24px; font-weight: bold; color: #ffb86b; }
-QLabel#section { font-size: 16px; font-weight: bold; color: #ff9654; padding-top: 12px; }
-QLabel#muted { color: #b9a995; }
-QLabel#good { color: #9fdc8a; } QLabel#bad { color: #ff8a7a; }
-QFrame#card { background: #271c31; border: 1px solid #3a2a47; border-radius: 10px; }
-QFrame#card QLabel { background: transparent; }
-QFrame#side { background: #17101f; border: 0; }
-QFrame#side QLabel { background: transparent; }
-QPushButton { background: #3a2a47; border: 1px solid #6a4f74; border-radius: 6px; padding: 6px 14px; }
-QPushButton:hover { background: #4a3659; border-color: #ffb86b; }
-QPushButton:disabled { background: #2a2033; color: #8b7a8f; border-color: #3d2f48; }
-QPushButton#primary, QPushButton#open_recovery { background: #ffb86b; color: #2a1a0e; border: 0; font-weight: bold; padding: 9px 16px; }
-QPushButton#primary:disabled { background: #5a4a3a; color: #b9a995; }
-QLineEdit, QPlainTextEdit, QTableWidget, QTreeWidget, QListWidget { background: #271c31; border: 1px solid #3a2a47; border-radius: 6px; selection-background-color: #ffb86b; selection-color: #2a1a0e; }
-QHeaderView::section { background: #3a2a47; color: #f6ead6; border: 0; padding: 6px; }
-QProgressBar { background: #271c31; border: 1px solid #3a2a47; border-radius: 6px; text-align: center; }
-QProgressBar::chunk { background: #ffb86b; border-radius: 5px; }
-QScrollArea { border: 0; }
-QScrollBar:vertical { background: #1d1526; width: 11px; } QScrollBar::handle:vertical { background: #5a4262; border-radius: 5px; min-height: 28px; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
-QCheckBox::indicator, QTreeWidget::indicator { width: 15px; height: 15px; border: 1px solid #6a4f74; border-radius: 3px; background: #1d1526; }
-QCheckBox::indicator:checked, QTreeWidget::indicator:checked { background: #ffb86b; }
-QMessageBox, QInputDialog, QDialog { background: #1d1526; }
-"""
+# the built-in look, before the person's choice is applied
+STYLE = theme.stylesheet(theme.DEFAULT, theme.DEFAULT_OPACITY)
 
 
 class WrapLabel(QLabel):
@@ -109,38 +89,55 @@ class Toolbox(QWidget):
         self.resize(1180, 760)
         self.setMinimumSize(960, 600)
 
+        self.queue_buttons: list[QPushButton] = []
+        self.orphans: list[str] = []
+        self.look = theme.load()
+        self.themes = theme.themes()
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
+        rail = QFrame(objectName="rail")
+        rail.setFixedWidth(220)
+        rail_col = QVBoxLayout(rail)
+        rail_col.setContentsMargins(0, 12, 0, 8)
+        self.search = QLineEdit(placeholderText="Search all tools", objectName="search")
+        self.search.setClearButtonEnabled(True)
+        rail_col.addWidget(self.search)
         self.nav = QListWidget(objectName="nav")
-        self.nav.setFixedWidth(240)
+        rail_col.addWidget(self.nav, 1)
         self.pages = QStackedWidget()
-        row.addWidget(self.nav)
+        row.addWidget(rail)
         middle = QStackedWidget()
         middle.addWidget(self.pages)
         self.middle = middle
         row.addWidget(middle, 1)
-        row.addWidget(self._queue_panel())
+        self.side = self._queue_panel()
+        row.addWidget(self.side)
 
+        builders = {"home": self._home_page, "update": self._update_page, "recovery": self._recovery_page,
+                    "diagnostics": lambda: self._category_page("diagnostics", "Reports", "Read what this computer says about itself. Reports stay on this computer."),
+                    "network": self._network_page, "kernels": self._kernels_page, "services": self._services_page,
+                    "settings": self._settings_page,
+                    "components": lambda: self._category_page("components", "Components", "Add or remove parts of the system."),
+                    "apps": self._apps_page,
+                    "gaming": lambda: self._category_page("gaming", "Games", "Launchers, compatibility tools and drivers."),
+                    "configs": lambda: self._category_page("configs", "Config reset", "Go back to the Sunshine defaults. Your current file is kept as a backup."),
+                    "history": self._history_page}
         self.page_keys = []
-        self._add_page("home", "🏠  Home", self._home_page())
-        self._add_page("start", "🚀  Get started", self._get_started_page())
-        self._add_page("healthy", "💚  Keep healthy", self._healthy_page())
-        self.recovery_page = self._recovery_page()
-        self._add_page("recovery", "🛟  Recover", self.recovery_page)
-        self.network_page = self._network_page()
-        self._add_page("network", "🌐  Network", self.network_page)
-        nav_titles = {"components": "Components", "settings": "Settings", "gaming": "Games",
-                      "kernels": "Kernels", "diagnostics": "Health", "configs": "Config reset"}
-        for cat in categories:
-            if cat["id"] == "services":
-                continue
-            self._add_page(cat["id"], f"{cat.get('icon', '•')}  {nav_titles.get(cat['id'], cat['title'])}", self._category_page(cat))
-        self.services_page = self._services_page()
-        self._add_page("services", "🔌  Services", self.services_page)
-        self.apps_page = self._apps_page()
-        self._add_page("apps", "📦  Apps", self.apps_page)
-        self._add_page("history", "🕘  History", self._history_page())
+        for group, entries in NAV:
+            if group:
+                self._add_page(None, group, QWidget())
+            for key, title in entries:
+                widget = builders[key]()
+                if key == "recovery":
+                    self.recovery_page = widget
+                if key == "network":
+                    self.network_page = widget
+                self._add_page(key, title, widget)
+        self.results_page = QWidget()
+        self.pages.addWidget(self.results_page)
+        self.search.textChanged.connect(self._search)
         self.nav.currentRowChanged.connect(self._show_page)
         self.nav.setCurrentRow(0)
         self.run_view = self._run_view()
@@ -150,14 +147,21 @@ class Toolbox(QWidget):
     # ------------------------------------------------------------ frame
     def _add_page(self, key, title, widget):
         self.page_keys.append(key)
-        self.nav.addItem(title)
+        item = QListWidgetItem(title)
+        if key is None:
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+        self.nav.addItem(item)
         self.pages.addWidget(widget)
 
     def show_page(self, key):
+        key = ALIASES.get(key, key)
         if key in self.page_keys:
+            self.search.clear()
             self.nav.setCurrentRow(self.page_keys.index(key))
 
     def _show_page(self, index):
+        if index < 0:
+            return
         self.pages.setCurrentIndex(index)
         if self.running is None:
             self.middle.setCurrentIndex(0)
@@ -172,91 +176,137 @@ class Toolbox(QWidget):
             self.refresh_recovery()
         if key == "network":
             self.refresh_network()
+        if key == "update":
+            self.load_orphans()
 
-    def _action_card(self, action_id, title=None, button_name=None):
-        action = self.actions.get(action_id)
-        if not action:
-            return None
-        card = QFrame(objectName="card")
-        row = QHBoxLayout(card)
-        row.setContentsMargins(12, 8, 12, 8)
-        details = QVBoxLayout()
-        action_title = label(title or action.title)
-        action_title.setStyleSheet("font-weight: bold;")
-        details.addWidget(action_title)
-        description = action.description
-        missing = action.missing()
-        if missing:
-            description += "\nUnavailable: requires " + ", ".join(missing)
-        details.addWidget(label(description, "muted"))
-        row.addLayout(details, 1)
-
-        button = QPushButton("Add to queue")
-        button.setProperty("action-id", action_id)
-        button.setObjectName(button_name or ("primary" if action_id in {"doctor.fix", "rescue.installed"} else ""))
-        button.setEnabled(not missing and (action.live or not self.live))
-        if not missing and self.live and not action.live:
-            button.setToolTip("This action is not available in a live session.")
-        button.clicked.connect(lambda _=False, aid=action_id: self.enqueue(aid))
-        row.addWidget(button)
-        return card
-
-    def _get_started_page(self):
-        page = QWidget()
-        col = QVBoxLayout(page)
-        col.setContentsMargins(20, 16, 20, 12)
-        col.addWidget(label("Set up Sunshine OS", "h1"))
-        col.addWidget(label("Choose a starting point. Nothing changes until you review and run the queue.", "muted"))
-        col.addWidget(label("Check and recover", "section"))
-        col.addWidget(self._action_card("doctor.check", "Check this computer"))
-        recovery = QPushButton("Open recovery tools")
-        recovery.setObjectName("start_recovery")
-        recovery.clicked.connect(lambda: self.show_page("recovery"))
-        col.addWidget(recovery, 0, Qt.AlignmentFlag.AlignLeft)
-        col.addWidget(label("Set up and find things", "section"))
-        game = self._action_card("gaming.setup", "Set up games", "start_games")
-        if game:
-            col.addWidget(game)
-        network = QPushButton("Open Network Assistant")
-        network.setObjectName("start_network")
-        network.clicked.connect(lambda: self.show_page("network"))
-        col.addWidget(network, 0, Qt.AlignmentFlag.AlignLeft)
-        apps = QPushButton("Find applications")
-        apps.setObjectName("start_apps")
-        apps.clicked.connect(lambda: self.show_page("apps"))
-        col.addWidget(apps, 0, Qt.AlignmentFlag.AlignLeft)
-        visuals = QPushButton("Choose sun visuals")
-        visuals.setObjectName("start_visuals")
-        visuals.setEnabled(shutil.which(VISUALS_COMMAND[0]) is not None)
-        if not visuals.isEnabled():
-            visuals.setText("Sun visuals (not installed)")
-        visuals.clicked.connect(lambda: QProcess.startDetached(VISUALS_COMMAND[0], VISUALS_COMMAND[1:]))
-        col.addWidget(visuals, 0, Qt.AlignmentFlag.AlignLeft)
+    def _search(self, text):
+        """Results from every page at once; clearing the box returns to the page you were on."""
+        words = text.lower().split()
+        if not words:
+            self.pages.setCurrentIndex(max(self.nav.currentRow(), 0))
+            return
+        found = [a for a in self.actions.values() if all(w in f"{a.title} {a.description} {a.section}".lower() for w in words)]
+        page, col = self._page("Search results", f"{len(found)} tool(s) match “{text.strip()}”." if found else "Nothing matches. Try a shorter word.")
+        if found:
+            col.addWidget(self._panel([self._row(a) for a in found]))
         col.addStretch(1)
-        return self._scroll(page)
+        index = self.pages.indexOf(self.results_page)
+        self.pages.removeWidget(self.results_page)
+        self.results_page.deleteLater()
+        self.results_page = self._scroll(page)
+        self.queue_buttons = [b for b in self.queue_buttons if not sip.isdeleted(b)]
+        self.pages.insertWidget(index, self.results_page)
+        self.pages.setCurrentIndex(index)
+        if self.running is None:
+            self.middle.setCurrentIndex(0)
 
-    def _healthy_page(self):
+    # ------------------------------------------------------------ building blocks: every page is made of these
+    def _page(self, title, subtitle):
         page = QWidget()
         col = QVBoxLayout(page)
-        col.setContentsMargins(20, 16, 20, 12)
-        col.addWidget(label("Keep healthy", "h1"))
-        col.addWidget(label("A safe update runs three steps in order. A blocker or a failed step stops the rest; warnings are shown and the update goes on.", "muted"))
-        for number, (action_id, text) in enumerate((("update.preflight", "Check that updating is safe"),
-                                                    ("update.system", "Update, with restore points where they are configured"),
-                                                    ("doctor.check", "Check the computer's health afterwards")), 1):
-            card = self._action_card(action_id, f"{number}. {text}")
-            if card:
-                col.addWidget(card)
-        safe = QPushButton("Queue safe update", objectName="primary")
-        safe.setProperty("action-id", "safe-update")
-        safe.setEnabled(all(self._usable(i) for i in ("update.preflight", "update.system")) and not self.live)
-        safe.clicked.connect(self.queue_safe_update)
-        col.addWidget(safe, 0, Qt.AlignmentFlag.AlignLeft)
-        col.addWidget(label("If something goes wrong", "section"))
-        recover = QPushButton("Open recovery tools")
-        recover.setObjectName("healthy_recovery")
-        recover.clicked.connect(lambda: self.show_page("recovery"))
-        col.addWidget(recover, 0, Qt.AlignmentFlag.AlignLeft)
+        col.setContentsMargins(24, 18, 24, 16)
+        col.setSpacing(8)
+        col.addWidget(label(title, "h1"))
+        col.addWidget(label(subtitle, "lead"))
+        return page, col
+
+    def _panel(self, rows):
+        """One bordered group; the rows inside are divided by hairlines."""
+        panel = QFrame(objectName="card")
+        panel.setMaximumWidth(860)
+        col = QVBoxLayout(panel)
+        col.setContentsMargins(16, 4, 16, 4)
+        col.setSpacing(0)
+        for n, row in enumerate(rows):
+            if n:
+                col.addWidget(QFrame(objectName="rule"))
+            col.addWidget(row)
+        return panel
+
+    def _line_row(self, title, detail, *controls):
+        """Title and explanation on the left, controls on the right. Returns the row and its detail label."""
+        row = QWidget(objectName="row")
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 10, 0, 10)
+        layout.setSpacing(12)
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        text.setAlignment(Qt.AlignmentFlag.AlignVCenter)      # spare height goes around the pair, not between them
+        text.addWidget(label(title, "rowtitle"))
+        below = label(detail, "muted")
+        text.addWidget(below)
+        layout.addLayout(text, 1)
+        for control in controls:
+            layout.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+        return row, below
+
+    def _button(self, text, then, name=None, width=140):
+        button = QPushButton(text)
+        if name:
+            button.setObjectName(name)
+        button.setMinimumWidth(width)
+        button.clicked.connect(lambda _=False: then())
+        return button
+
+    def _row(self, action, title=None, button_name=None, primary=False):
+        missing = action.missing() if action.kind != "toggle" or not action.packages else []
+        blocked = ""
+        if missing:
+            blocked = "Unavailable: requires " + ", ".join(missing)
+        elif self.live and not action.live:
+            blocked = "Unavailable in a live session"
+        description = action.description + (f"\n{blocked}" if blocked else "")
+        button = QPushButton("Add to queue")
+        button.setProperty("action-id", action.id)
+        button.setMinimumWidth(140)
+        button.setObjectName(button_name or ("primary" if primary else ""))
+        button.setEnabled(not blocked)
+        controls = [button]
+        if action.kind == "toggle":
+            state = label("", "muted", wrap=False)
+            state.setMinimumWidth(40)
+            button.setText("Turn on")
+            button.setEnabled(False)
+            controls = [state, button]
+            if not blocked:
+                def got(on, state=state, button=button):
+                    if sip.isdeleted(button):
+                        return
+                    on = on is True
+                    state.setText("On" if on else "Off")
+                    state.setObjectName("good" if on else "muted")
+                    state.style().polish(state)
+                    button.setText("Turn off" if on else "Turn on")
+                    button.setEnabled(True)
+                    button.setProperty("on", on)
+                self._async(lambda a=action: output(a.state)[0] == 0, got)
+                button.clicked.connect(lambda _=False, a=action, b=button: self.enqueue(a.id, off=bool(b.property("on"))))
+        else:
+            button.clicked.connect(lambda _=False, a=action: self.enqueue(a.id))
+            if not blocked and not action.placeholders():
+                self.queue_buttons.append(button)
+                self._mark_queued(button)
+        return self._line_row(title or action.title, description, *controls)[0]
+
+    def _mark_queued(self, button):
+        queued = any(q["id"] == button.property("action-id") for q in self.queue)
+        button.setText("Queued ✓" if queued else "Add to queue")
+
+    def _sections(self, col, actions):
+        """Actions grouped under their catalogue section titles."""
+        sections = {}
+        for a in actions:
+            sections.setdefault(a.section, []).append(a)
+        for title, group in sections.items():
+            col.addWidget(label(title, "section"))
+            col.addWidget(self._panel([self._row(a) for a in group]))
+
+    def _of(self, category):
+        return [a for a in self.actions.values() if a.category == category]
+
+    def _category_page(self, category, title, subtitle):
+        page, col = self._page(title, subtitle)
+        self._sections(col, self._of(category))
         col.addStretch(1)
         return self._scroll(page)
 
@@ -275,35 +325,23 @@ class Toolbox(QWidget):
             self.enqueue(action_id)
 
     def _network_page(self):
-        page = QWidget()
-        col = QVBoxLayout(page)
-        col.setContentsMargins(20, 16, 20, 12)
-        col.addWidget(label("Network Assistant", "h1"))
-        col.addWidget(label("Check device connection state and choose a troubleshooting action. Connection names and Wi-Fi names are not requested or shown.", "muted"))
-
+        page, col = self._page("Network", "See whether devices are connected and fix what is not. Connection and Wi-Fi names are never read or shown.")
         status = QFrame(objectName="card")
+        status.setMaximumWidth(860)
         status_col = QVBoxLayout(status)
-        status_col.setContentsMargins(14, 10, 14, 10)
-        self.network_status_label = label("Network status has not been checked.", "muted")
+        status_col.setContentsMargins(16, 10, 16, 12)
+        top, self.network_status_label = self._line_row("Devices", "Network status has not been checked.", self._button("Check again", self.refresh_network))
         self.network_status_label.setObjectName("network_status")
-        status_col.addWidget(self.network_status_label)
+        status_col.addWidget(top)
         self.network_devices = QPlainTextEdit(readOnly=True, objectName="network_devices")
-        self.network_devices.setMaximumHeight(150)
+        self.network_devices.setMaximumHeight(130)
         status_col.addWidget(self.network_devices)
-        refresh = QPushButton("Refresh network status")
-        refresh.clicked.connect(self.refresh_network)
-        status_col.addWidget(refresh, 0, Qt.AlignmentFlag.AlignLeft)
         col.addWidget(status)
-
-        col.addWidget(label("Troubleshoot", "section"))
-        fix = self._action_card("fix.network")
-        if fix:
-            col.addWidget(fix)
-        col.addWidget(label("DNS settings", "section"))
-        for action_id in ("dns.default", "dns.cloudflare", "dns.quad9", "dns.google"):
-            action = self._action_card(action_id)
-            if action:
-                col.addWidget(action)
+        for title, ids in (("Troubleshoot", ("fix.network",)), ("DNS server", ("dns.default", "dns.cloudflare", "dns.quad9", "dns.google"))):
+            rows = [self._row(self.actions[i]) for i in ids if i in self.actions]
+            if rows:
+                col.addWidget(label(title, "section"))
+                col.addWidget(self._panel(rows))
         col.addStretch(1)
         return self._scroll(page)
 
@@ -328,47 +366,31 @@ class Toolbox(QWidget):
         self._async(lambda: self.probe(command, timeout=20), loaded)
 
     def _recovery_page(self):
-        page = QWidget()
-        col = QVBoxLayout(page)
-        col.setContentsMargins(20, 16, 20, 12)
-        col.addWidget(label("Recover this computer", "h1"))
-        col.addWidget(label("Check restore points, diagnose a problem, or choose the repair route for this session.", "muted"))
-
-        status = QFrame(objectName="card")
-        status_col = QVBoxLayout(status)
-        status_col.setContentsMargins(16, 12, 16, 12)
-        status_col.addWidget(label("Restore points", "section"))
-        self.snapshot_backend_label = label("Checking configuration…", "muted")
+        page, col = self._page("Fix and recover", "Check the computer, repair what is broken, or go back to a restore point.")
+        top, self.snapshot_backend_label = self._line_row("Restore points", "Checking configuration…", *(
+            [] if self.live else [self._button("Check again", self.refresh_recovery, "refresh_recovery")]))
         self.snapshot_backend_label.setObjectName("snapshot_backend")
-        status_col.addWidget(self.snapshot_backend_label)
-        self.recovery_disclaimer = label(
-            "Restore points are not backups. They may not include your home files; keep a separate backup of important data.",
-            "muted")
+        note, self.recovery_disclaimer = self._line_row(
+            "Not a backup", "Restore points are not backups. They may not include your home files; keep a separate backup of important data.")
         self.recovery_disclaimer.setObjectName("recovery_disclaimer")
-        status_col.addWidget(self.recovery_disclaimer)
-        refresh = QPushButton("Refresh status")
-        refresh.clicked.connect(self.refresh_recovery)
-        refresh.setObjectName("refresh_recovery")
-        refresh.setVisible(not self.live)
-        status_col.addWidget(refresh, 0, Qt.AlignmentFlag.AlignLeft)
-        col.addWidget(status)
+        col.addWidget(self._panel([top, note]))
 
+        have = self.actions
         if self.live:
             col.addWidget(label("Live USB session", "section"))
-            col.addWidget(label("Use Rescue to find and repair the Sunshine system on your disk. This live session cannot report that system’s restore points.", "muted"))
-            col.addWidget(label("Health check examines the live USB session itself.", "muted"))
-            health = self._action_card("doctor.check", "Check this live session")
-            if health:
-                col.addWidget(health)
-            rescue = self._action_card("rescue.installed", "Find and repair an installed system")
-            if rescue:
-                col.addWidget(rescue)
+            col.addWidget(label("Use Rescue to find and repair the Sunshine system on your disk. The health check here examines the live USB session itself.", "muted"))
+            rows = [self._row(have[i], t) for i, t in (("rescue.installed", "Find and repair an installed system"), ("doctor.check", "Check this live session")) if i in have]
+            if rows:
+                col.addWidget(self._panel(rows))
         else:
-            col.addWidget(label("Check and repair", "section"))
-            for action_id in ("doctor.check", "doctor.fix", "snapshot.status", "snapshot.list", "snapshot.changes", "snapshot.browse", "snapshot.create", "boot.repair"):
-                button = self._action_card(action_id)
-                if button:
-                    col.addWidget(button)
+            for title, ids in (("Health", ("doctor.check", "doctor.fix")),
+                               ("Restore points", ("snapshot.create", "snapshot.status", "snapshot.list", "snapshot.changes", "snapshot.browse"))):
+                rows = [self._row(have[i], primary=i == "doctor.fix") for i in ids if i in have]
+                if rows:
+                    col.addWidget(label(title, "section"))
+                    col.addWidget(self._panel(rows))
+        skip = {"doctor.check", "doctor.fix", "rescue.installed"} | ({"boot.repair"} if self.live else set())
+        self._sections(col, [a for a in self._of("repair") if a.id not in skip and (a.live or not self.live)])
         col.addStretch(1)
         return self._scroll(page)
 
@@ -419,123 +441,156 @@ class Toolbox(QWidget):
         thread.start()
 
     # ------------------------------------------------------------ pages
-    def _card(self, action):
-        card = QFrame(objectName="card")
-        grid = QGridLayout(card)
-        grid.setContentsMargins(14, 10, 14, 10)
-        title = label(action.title)
-        title.setStyleSheet("font-weight: bold;")
-        grid.addWidget(title, 0, 0)
-        grid.addWidget(label(action.description, "muted"), 1, 0)
-        missing = action.missing() if action.kind != "toggle" or not action.packages else []
-        blocked = ""
-        if missing:
-            blocked = "needs " + ", ".join(missing)
-        elif self.live and not action.live:
-            blocked = "not in the live session"
-        if action.kind == "toggle":
-            state = label("…", "muted", wrap=False)
-            button = QPushButton("Switch on")
-            button.setEnabled(False)
-            grid.addWidget(state, 0, 1, Qt.AlignmentFlag.AlignRight)
-            grid.addWidget(button, 1, 1, Qt.AlignmentFlag.AlignRight)
-            if not blocked:
-                def got(on, state=state, button=button, a=action):
-                    on = on is True
-                    state.setText("● on" if on else "○ off")
-                    state.setObjectName("good" if on else "muted")
-                    state.style().polish(state)
-                    button.setText("Switch off" if on else "Switch on")
-                    button.setEnabled(True)
-                    button.setProperty("on", on)
-                self._async(lambda a=action: output(a.state)[0] == 0, got)
-                button.clicked.connect(lambda _=False, a=action, b=button: self.enqueue(a.id, off=bool(b.property("on"))))
-        else:
-            button = QPushButton("Add to queue")
-            button.clicked.connect(lambda _=False, a=action: self.enqueue(a.id))
-            button.setEnabled(not blocked)
-            grid.addWidget(button, 0, 1, 2, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if blocked:
-            grid.addWidget(label(blocked, "muted"), 2, 0)
-        grid.setColumnStretch(0, 1)
-        card.setProperty("search", f"{action.title} {action.description}".lower())
-        return card
-
-    def _category_page(self, cat):
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(20, 16, 20, 8)
-        outer.addWidget(label(cat["title"], "h1"))
-        search = QLineEdit(placeholderText="Search this page…")
-        outer.addWidget(search)
-        inner = QWidget()
-        col = QVBoxLayout(inner)
-        col.setContentsMargins(0, 0, 8, 0)
-        section, cards, headings = None, [], []
-        for a in self.actions.values():
-            if a.category != cat["id"]:
-                continue
-            if a.section != section:
-                section = a.section
-                heading = label(section, "section")
-                col.addWidget(heading)
-                headings.append(heading)
-            card = self._card(a)
-            cards.append(card)
-            col.addWidget(card)
-        col.addStretch(1)
-        def filt(text, cards=cards, headings=headings):
-            for c in cards:
-                c.setVisible(text.lower() in c.property("search"))
-            for h in headings:
-                h.setVisible(not text)
-        search.textChanged.connect(filt)
-        outer.addWidget(self._scroll(inner), 1)
-        return page
-
     def _home_page(self):
-        page = QWidget()
-        col = QVBoxLayout(page)
-        col.setContentsMargins(20, 16, 20, 16)
-        col.addWidget(label("Sunshine Toolbox", "h1"))
-        col.addWidget(label("Add tasks to the queue on the right, check the order, then run them one after another.", "muted"))
-        status = QFrame(objectName="card")
-        grid = QGridLayout(status)
-        grid.setContentsMargins(14, 12, 14, 12)
+        page, col = self._page("Sunshine Toolbox", "Add tools to the queue, check the order, then run them. Nothing changes before you run it.")
         self.status_labels = {}
-        probes = [("kernel", "Kernel", lambda: output(["uname", "-r"])[1]),
-                  ("disk", "Free space", lambda: f"{shutil.disk_usage('/').free / 1e9:.1f} GB of {shutil.disk_usage('/').total / 1e9:.0f} GB"),
-                  ("updates", "Updates", self._count_updates),
-                  ("snapshots", "Restore points", self.home_snapshot_status),
-                  ("failed", "Failed services", lambda: self._failed()),
-                  ("orphans", "Unused packages", lambda: str(len(output(["pacman", "-Qtdq"])[1].split())))]
-        for i, (key, title, fn) in enumerate(probes):
-            grid.addWidget(label(title, "muted", wrap=False), i, 0)
-            value = label("checking…")
-            grid.addWidget(value, i, 1)
-            self.status_labels[key] = value
-            if self.home_probes:
-                self._async(fn, lambda r, v=value: v.setText(str(r)))
-        grid.setColumnStretch(1, 1)
-        col.addWidget(status)
-        recover = QPushButton("Open recovery tools", objectName="primary")
-        recover.setObjectName("open_recovery")
-        recover.clicked.connect(lambda: self.show_page("recovery"))
-        col.addWidget(recover, 0, Qt.AlignmentFlag.AlignLeft)
-        col.addWidget(label("Quick tasks", "section"))
-        for aid in QUICK:
-            if aid in self.actions:
-                col.addWidget(self._card(self.actions[aid]))
-        quick_all = QPushButton("Queue usual maintenance")
-        quick_all.setObjectName("primary")
-        quick_all.setToolTip("Queue check, key, mirror, update, and cleanup tasks")
-        quick_all.clicked.connect(self.queue_usual)
-        col.addWidget(quick_all)
+        probes = [("updates", "Updates", self._count_updates, None),
+                  ("orphans", "Unused packages", self._count_orphans, self._button("Review", lambda: self.show_page("update"), "review_orphans")),
+                  ("snapshots", "Restore points", self.home_snapshot_status, self._button("Recover", lambda: self.show_page("recovery"), "open_recovery")),
+                  ("failed", "Failed services", self._failed, self._button("Services", lambda: self.show_page("services"))),
+                  ("disk", "Free space", lambda: f"{shutil.disk_usage('/').free / 1e9:.1f} GB of {shutil.disk_usage('/').total / 1e9:.0f} GB", None),
+                  ("kernel", "Kernel", lambda: output(["uname", "-r"])[1], None)]
+        self.home_probe_list = [(key, fn) for key, _title, fn, _button in probes]
+        rows = []
+        for key, title, _fn, button in probes:
+            if button is None:
+                button = QWidget()
+                button.setFixedWidth(140)
+            row, self.status_labels[key] = self._line_row(title, "checking…", button)
+            rows.append(row)
+        col.addWidget(label("This computer", "section"))
+        col.addWidget(self._panel(rows))
+        if self.home_probes:
+            self.refresh_home()
+
+        safe = self._button("Queue safe update", self.queue_safe_update, "primary")
+        safe.setProperty("action-id", "safe-update")
+        safe.setEnabled(all(self._usable(i) for i in ("update.preflight", "update.system")) and not self.live)
+        rows = [self._line_row("Safe update", "Checks that updating is safe, updates with restore points, then checks health. A blocker stops the rest.", safe)[0],
+                self._line_row("Free up space", "See unused packages and old downloads before anything is removed.",
+                               self._button("Review", lambda: self.show_page("update"), "home_clean"))[0]]
+        if "diag.send-logs" in self.actions:
+            rows.append(self._row(self.actions["diag.send-logs"], "Report a problem", "home_report"))
+        col.addWidget(label("Keep it healthy", "section"))
+        col.addWidget(self._panel(rows))
+
+        rows = []
+        if "gaming.setup" in self.actions:
+            rows.append(self._row(self.actions["gaming.setup"], "Set up games", "start_games"))
+        rows.append(self._line_row("Applications", "Install or remove apps from the Sunshine list.",
+                                   self._button("Find apps", lambda: self.show_page("apps"), "start_apps"))[0])
+        rows.append(self._line_row("Network", "Check the connection and choose a DNS server.",
+                                   self._button("Open", lambda: self.show_page("network"), "start_network"))[0])
+        visuals = self._button("Choose", lambda: QProcess.startDetached(VISUALS_COMMAND[0], VISUALS_COMMAND[1:]), "start_visuals")
+        visuals.setEnabled(shutil.which(VISUALS_COMMAND[0]) is not None)
+        if not visuals.isEnabled():
+            visuals.setText("Not installed")
+        rows.append(self._line_row("Sun visuals", "Pick the look of the Sunshine animations.", visuals)[0])
+        rows.append(self._line_row("Something is wrong", "Health checks, repairs and restore points.",
+                                   self._button("Open", lambda: self.show_page("recovery"), "start_recovery"))[0])
+        col.addWidget(label("Set up and find things", "section"))
+        col.addWidget(self._panel(rows))
+        col.addStretch(1)
+        return self._scroll(page)
+
+    def refresh_home(self):
+        for key, fn in self.home_probe_list:
+            def show(result, v=self.status_labels[key]):
+                v.setText("could not check" if isinstance(result, Exception) else str(result))
+            self._async(fn, show)
+
+    def _settings_page(self):
+        page, col = self._page("Settings", "How this window looks, and which background features are on.")
+        self.theme_box = QComboBox(objectName="theme_box")
+        self.theme_box.setMinimumWidth(220)
+        for key, entry in self.themes.items():
+            self.theme_box.addItem(str(entry.get("label", key)), key)
+        self.theme_box.setCurrentIndex(max(self.theme_box.findData(self.look["theme"]), 0))
+        self.opacity_slider = QSlider(Qt.Orientation.Horizontal, objectName="opacity_slider")
+        self.opacity_slider.setRange(theme.LOWEST_OPACITY, 100)
+        self.opacity_slider.setValue(self.look["opacity"])
+        self.opacity_slider.setFixedWidth(180)
+        self.opacity_value = label(f"{self.look['opacity']}%", "muted", wrap=False)
+        self.opacity_value.setMinimumWidth(40)
+        self.theme_box.currentIndexChanged.connect(self.change_look)
+        self.opacity_slider.valueChanged.connect(self.change_look)
+        source = "The themes of Sunshine Store." if len(self.themes) > 1 else "Install Sunshine Store to get more themes."
+        col.addWidget(label("Appearance", "section"))
+        col.addWidget(self._panel([
+            self._line_row("Theme", source, self.theme_box)[0],
+            self._line_row("Opacity", "How solid the window background is. Text always stays solid.", self.opacity_slider, self.opacity_value)[0]]))
+        self._sections(col, self._of("settings"))
+        col.addStretch(1)
+        return self._scroll(page)
+
+    def current_theme(self):
+        return self.themes.get(self.look["theme"], theme.DEFAULT)
+
+    def change_look(self, *_):
+        self.look = {"theme": self.theme_box.currentData(), "opacity": self.opacity_slider.value()}
+        self.opacity_value.setText(f"{self.look['opacity']}%")
+        theme.save(self.look)
+        self.apply_look()
+
+    def apply_look(self):
+        app = QApplication.instance()
+        app.setStyleSheet(theme.stylesheet(self.current_theme(), self.look["opacity"]))
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        painter.fillRect(event.rect(), QColor(*theme.window_colour(self.current_theme(), self.look["opacity"])))
+
+    def _update_page(self):
+        page, col = self._page("Update and clean", "Keep the system current and free the space you no longer need.")
+        col.addWidget(self._panel([self._line_row("Usual maintenance", "Check, keys, mirrors, update, cache clean-up and health check.",
+                                                  self._button("Queue all", self.queue_usual, "queue_usual"))[0]]))
+        if "clean.orphans" in self.actions:
+            self.orphan_button = QPushButton("Remove unused")
+            self.orphan_button.setProperty("action-id", "clean.orphans")
+            self.orphan_button.setMinimumWidth(140)
+            self.orphan_button.setEnabled(False)
+            self.orphan_button.clicked.connect(lambda _=False: self.enqueue("clean.orphans"))
+            row, self.orphan_label = self._line_row("To remove", "Not checked yet.",
+                                                    self._button("Check again", self.load_orphans, width=110), self.orphan_button)
+            self.orphan_label.setObjectName("orphan_list")
+            col.addWidget(label("Unused packages", "section"))
+            col.addWidget(label("Installed only because something else needed them, and nothing needs them now.", "lead"))
+            col.addWidget(self._panel([row]))
+        self._sections(col, [a for a in self._of("maintenance") if a.id != "clean.orphans" and not a.id.startswith("snapshot.")])
+        col.addStretch(1)
+        return self._scroll(page)
+
+    def load_orphans(self):
+        if "clean.orphans" not in self.actions:
+            return
+
+        def loaded(result):
+            rc, text = (127, "") if isinstance(result, Exception) else result
+            self.orphans = text.split() if rc == 0 else []
+            if self.orphans:
+                self.orphan_label.setText(f"{len(self.orphans)} to remove: " + ", ".join(self.orphans))
+            elif rc in (0, 1):
+                self.orphan_label.setText("None. There is nothing to remove.")
+            else:
+                self.orphan_label.setText("Could not read the package list.")
+            self.orphan_button.setEnabled(bool(self.orphans) and self._usable("clean.orphans"))
+
+        self._async(lambda: self.probe(["pacman", "-Qtdq"], timeout=60), loaded)
+
+    def _count_orphans(self):
+        rc, out = output(["pacman", "-Qtdq"])
+        return "none" if rc == 1 or (rc == 0 and not out) else (str(len(out.split())) if rc == 0 else "could not check")
+
+    def _kernels_page(self):
+        page, col = self._page("Kernels and boot", "Choose kernels and drivers, and how the boot menu behaves.")
+        self._sections(col, self._of("kernels") + self._of("bootopts"))
         col.addStretch(1)
         return self._scroll(page)
 
     def queue_usual(self):
-        for aid in QUICK:
+        for aid in USUAL:
             a = self.actions.get(aid)
             if a and not a.missing() and (a.live or not self.live) and not any(q["id"] == aid for q in self.queue):
                 self.enqueue(aid)
@@ -553,28 +608,24 @@ class Toolbox(QWidget):
 
     # services
     def _services_page(self):
-        page = QWidget()
-        col = QVBoxLayout(page)
-        col.setContentsMargins(20, 16, 20, 12)
-        col.addWidget(label("Services", "h1"))
-        self.service_filter = QLineEdit(placeholderText="Filter by name…")
+        page, col = self._page("Services", "Select one or more services, then choose what to do with them.")
+        self.service_filter = QLineEdit(placeholderText="Filter by name")
         self.service_filter.textChanged.connect(self._filter_services)
         col.addWidget(self.service_filter)
         self.service_table = QTableWidget(0, 3)
         self.service_table.setHorizontalHeaderLabels(["Service", "Now", "At boot"])
         self.service_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.service_table.verticalHeader().setVisible(False)
+        self.service_table.setShowGrid(False)
+        self.service_table.setAlternatingRowColors(True)
         self.service_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.service_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         col.addWidget(self.service_table, 1)
         buttons = QHBoxLayout()
         for verb, text in (("start", "Start"), ("stop", "Stop"), ("restart", "Restart"), ("enable", "Start at boot"), ("disable", "Not at boot")):
-            b = QPushButton(text)
-            b.clicked.connect(lambda _=False, v=verb: self.queue_services(v))
-            buttons.addWidget(b)
-        reload = QPushButton("Reload list")
-        reload.clicked.connect(self.load_services)
-        buttons.addWidget(reload)
+            buttons.addWidget(self._button(text, lambda v=verb: self.queue_services(v), width=0))
+        buttons.addStretch(1)
+        buttons.addWidget(self._button("Reload list", self.load_services, width=0))
         col.addLayout(buttons)
         return page
 
@@ -603,26 +654,33 @@ class Toolbox(QWidget):
 
     # apps
     def _apps_page(self):
-        page = QWidget()
-        col = QVBoxLayout(page)
-        col.setContentsMargins(20, 16, 20, 12)
-        col.addWidget(label("Apps", "h1"))
-        col.addWidget(label("Tick apps and queue them. The list is the same one the installer and the store use.", "muted"))
+        page, col = self._page("Apps", "Tick apps, then queue them. The list is the one the installer and the store use.")
+        self.app_filter = QLineEdit(placeholderText="Filter apps")
+        self.app_filter.textChanged.connect(self._filter_apps)
+        col.addWidget(self.app_filter)
         self.app_tree = QTreeWidget()
         self.app_tree.setHeaderLabels(["App", "State", "Description"])
-        self.app_tree.setColumnWidth(0, 240)
+        self.app_tree.setAlternatingRowColors(True)
+        self.app_tree.setColumnWidth(0, 250)
         self.app_tree.setColumnWidth(1, 90)
         col.addWidget(self.app_tree, 1)
         row = QHBoxLayout()
-        inst = QPushButton("Queue install")
-        inst.clicked.connect(lambda: self.queue_apps("package.install"))
-        rem = QPushButton("Queue removal")
-        rem.clicked.connect(lambda: self.queue_apps("package.remove"))
-        row.addWidget(inst)
-        row.addWidget(rem)
+        row.addWidget(self._button("Queue install", lambda: self.queue_apps("package.install")))
+        row.addWidget(self._button("Queue removal", lambda: self.queue_apps("package.remove")))
         row.addStretch(1)
         col.addLayout(row)
         return page
+
+    def _filter_apps(self, text):
+        for g in range(self.app_tree.topLevelItemCount()):
+            group = self.app_tree.topLevelItem(g)
+            shown = 0
+            for i in range(group.childCount()):
+                item = group.child(i)
+                hide = text.lower() not in f"{item.text(0)} {item.text(2)}".lower()
+                item.setHidden(hide)
+                shown += not hide
+            group.setHidden(bool(group.childCount()) and not shown)
 
     def load_apps(self):
         path = next((p for p in APP_CATALOGUES if p and os.path.exists(p)), None)
@@ -661,10 +719,7 @@ class Toolbox(QWidget):
 
     # history
     def _history_page(self):
-        page = QWidget()
-        col = QVBoxLayout(page)
-        col.setContentsMargins(20, 16, 20, 12)
-        col.addWidget(label("History", "h1"))
+        page, col = self._page("History", "What was run, newest first.")
         self.history_view = QPlainTextEdit(readOnly=True)
         col.addWidget(self.history_view, 1)
         return page
@@ -677,7 +732,11 @@ class Toolbox(QWidget):
         lines = []
         for e in reversed(entries):
             lines.append(e["time"])
-            lines += [f"   {self._mark(r['rc'])} {r['id']}  {r.get('reason', '')}" for r in e["results"]]
+            for r in e["results"]:
+                action = self.actions.get(r["id"])
+                reason = f" ({r['reason']})" if r.get("reason") else ""
+                lines.append(f"   {self._mark(r['rc'])}  {action.title if action else r['id']}{reason}")
+            lines.append("")
         self.history_view.setPlainText("\n".join(lines) or "Nothing has been run yet.")
 
     @staticmethod
@@ -687,7 +746,7 @@ class Toolbox(QWidget):
     # ------------------------------------------------------------ queue
     def _queue_panel(self):
         side = QFrame(objectName="side")
-        side.setFixedWidth(300)
+        side.setFixedWidth(280)
         col = QVBoxLayout(side)
         col.setContentsMargins(12, 16, 12, 12)
         self.queue_title = label("Queue", "section")
@@ -758,6 +817,10 @@ class Toolbox(QWidget):
         self.queue_title.setText(f"Queue ({len(self.queue)})")
         self.run_button.setEnabled(bool(self.queue) and self.running is None)
         self.run_button.setText(f"Run queue ({len(self.queue)})" if self.queue else "Run queue")
+        if hasattr(self, "side"):
+            self.side.setVisible(bool(self.queue) or self.running is not None)
+        for button in self.queue_buttons:
+            self._mark_queued(button)
 
     def _reordered(self, *_):
         self.queue = [self.queue_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.queue_list.count())]
@@ -808,6 +871,8 @@ class Toolbox(QWidget):
     def confirm_queue(self):
         lines = [f"{n}. {self.describe(q)}" for n, q in enumerate(self.queue, 1)]
         warnings = [f"• {self.actions[q['id']].confirm}" for q in self.queue if self.actions[q["id"]].confirm]
+        if self.orphans and any(q["id"] == "clean.orphans" for q in self.queue):
+            warnings.append("• Unused packages to be removed: " + ", ".join(self.orphans))
         box = QMessageBox(self)
         box.setWindowTitle("Run the queue?")
         box.setText("These steps run one after another:\n\n" + "\n".join(lines) + ("\n\nPlease note:\n" + "\n".join(warnings) if warnings else ""))
@@ -966,6 +1031,10 @@ class Toolbox(QWidget):
         self.running = None
         self.close_run.setEnabled(True)
         self.refresh_queue()
+        if self.home_probes:
+            self.refresh_home()
+        if self.page_keys[self.nav.currentRow()] == "update":
+            self.load_orphans()
 
     def _save_history(self, results):
         try:
@@ -996,9 +1065,9 @@ def run_gui(categories, actions, page=None):
     app = QApplication.instance() or QApplication(["sunshine-toolbox"])
     app.setApplicationName("Sunshine Toolbox")
     app.setDesktopFileName("sunshine-toolbox")
-    app.setStyle("Fusion")        # the toolbox paints itself: no translucent desktop style can make windows overlap visually
-    app.setStyleSheet(STYLE)
+    app.setStyle("Fusion")        # the toolbox paints itself, so it looks the same under every desktop style
     window = Toolbox(categories, actions)
+    window.apply_look()
     window.setWindowIcon(QIcon.fromTheme("applications-system"))
     if page:
         window.show_page(page)

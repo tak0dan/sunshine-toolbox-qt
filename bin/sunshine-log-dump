@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""sunshine-log-dump [REPORT]    send a cleaned support report to the Sunshine developers as a pull request
+
+Writes the report with sunshine-support (which removes user and computer names, addresses, keys and serial
+numbers), shows where it is, and sends it only after you type "y". The repository is public: anyone can read
+what is sent, and it stays in its history. Needs a GitHub login (gh auth login).
+--dry-run shows what would happen and sends nothing."""
+import base64
+import getpass
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import time
+
+REPO = os.environ.get("SUNSHINE_LOG_REPO", "tak0dan/SunshineOS_Development-Testing")
+BASE = "log_dump"
+LIMIT = 700_000
+
+
+def die(message):
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+def gh(*args, body=None, check=True):
+    command = ["gh", *args] + (["--input", "-"] if body is not None else [])
+    r = subprocess.run(command, input=json.dumps(body) if body is not None else None, capture_output=True, text=True)
+    if r.returncode and check:
+        die(f"GitHub refused: {r.stderr.strip() or r.stdout.strip()}")
+    return r.returncode, r.stdout.strip()
+
+
+def make_report():
+    r = subprocess.run(["sunshine-support"], stdout=subprocess.PIPE, text=True)
+    lines = r.stdout.splitlines()
+    if r.returncode or not lines or not os.path.isfile(lines[0]):
+        die("The report could not be written.")
+    return lines[0]
+
+
+def leftovers(text):
+    """What must never be sent, in case the cleaning missed it."""
+    found = []
+    for what, value in (("your user name", getpass.getuser()), ("the computer name", socket.gethostname())):
+        if len(value) > 2 and value != "root" and re.search(r"(?<!\w)" + re.escape(value) + r"(?!\w)", text):
+            found.append(what)
+    if re.search(r"BEGIN [A-Z ]*PRIVATE KEY", text):
+        found.append("a private key")
+    if re.search(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})", text):
+        found.append("a GitHub token")
+    return found
+
+
+def consent(question):
+    try:
+        with open(os.environ.get("SUNSHINE_LOG_TTY", "/dev/tty")) as tty:
+            print(question + " [y/N] ", end="", flush=True)
+            return tty.readline().strip().lower() == "y"
+    except OSError:
+        return False
+
+
+def send(text):
+    _, me = gh("api", "user", "--jq", ".login")
+    _, push = gh("api", f"repos/{REPO}", "--jq", ".permissions.push")
+    where = REPO
+    rc, sha = gh("api", f"repos/{REPO}/git/ref/heads/{BASE}", "--jq", ".object.sha", check=False)
+    if rc:
+        if push != "true":
+            die(f"The branch {BASE} does not exist yet in {REPO}; a maintainer has to create it.")
+        _, main = gh("api", f"repos/{REPO}", "--jq", ".default_branch")
+        _, sha = gh("api", f"repos/{REPO}/git/ref/heads/{main}", "--jq", ".object.sha")
+        gh("api", f"repos/{REPO}/git/refs", body={"ref": f"refs/heads/{BASE}", "sha": sha})
+    if push != "true":
+        gh("repo", "fork", REPO, "--clone=false")
+        where = f"{me}/{REPO.split('/')[1]}"
+        time.sleep(5)          # a new fork takes a moment to accept writes
+    stamp = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
+    branch, path = f"dump/{stamp}", f"logs/dumps/support-{stamp}.txt"
+    gh("api", f"repos/{where}/git/refs", body={"ref": f"refs/heads/{branch}", "sha": sha})
+    gh("api", "-X", "PUT", f"repos/{where}/contents/{path}",
+       body={"message": f"Log dump {stamp}", "branch": branch, "content": base64.b64encode(text.encode()).decode()})
+    head = branch if where == REPO else f"{me}:{branch}"
+    _, url = gh("pr", "create", "-R", REPO, "--base", BASE, "--head", head, "--title", f"Log dump {stamp}",
+                "--body", "Cleaned support report sent with sunshine-log-dump.")
+    print(url)
+
+
+def main(argv):
+    if "-h" in argv or "--help" in argv:
+        print(__doc__)
+        return 0
+    dry = "--dry-run" in argv
+    files = [a for a in argv if a != "--dry-run"]
+    if len(files) > 1:
+        die(__doc__)
+    if not dry and subprocess.run(["gh", "auth", "status"], capture_output=True).returncode:
+        die("Log in to GitHub first: gh auth login")
+    report = files[0] if files else make_report()
+    try:
+        with open(report, errors="replace") as f:
+            text = f.read(LIMIT + 1)
+    except OSError as e:
+        die(f"Cannot read the report: {e}")
+    if len(text) > LIMIT:
+        die("The report is too large to send.")
+    found = leftovers(text)
+    if found:
+        die(f"Not sent: the report still contains {', '.join(found)}. Edit {report} and run: sunshine-log-dump {report}")
+    print(f"Report: {report}  ({len(text.splitlines())} lines). Read it before you send it.")
+    if dry:
+        print(f"Would open a pull request to {REPO}, branch {BASE}. Nothing was sent.")
+        return 0
+    if not consent(f"{REPO} is PUBLIC and the pull request shows your GitHub name. Send the report?"):
+        print("Nothing was sent.")
+        return 1
+    send(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
