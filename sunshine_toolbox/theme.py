@@ -1,9 +1,11 @@
 """Colours and see-through level of the window.
 
-The themes are the ones of Sunshine Store (the shared UNI engine) when it is installed; "Sunshine" is built in.
+Theme, accent, colour roles, opacity and the settings come from the shared module of sunshine-base (sunshine_theme.py) so that every
+Sunshine window looks the same. Without it (an older system) the built-in look below is used, as before.
 Only the backgrounds are see-through: text and buttons stay solid, and dialogs are never see-through."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,25 @@ DEFAULT = {"id": "sunshine", "label": "Sunshine", "bg": "#1d1526", "surface": "#
 DEFAULT_OPACITY = 70
 LOWEST_OPACITY = 40
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "sunshine-toolbox" / "look.json"
+OLD_DEFAULT = DEFAULT["id"]
+
+
+def _load_shared(directory=None):
+    path = Path(directory or os.environ.get("SUNSHINE_LIB") or "/usr/lib/sunshine") / "sunshine_theme.py"
+    if not path.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("sunshine_theme", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except Exception:       # a broken copy must not keep the toolbox from starting
+        return None
+    return module
+
+
+SHARED = _load_shared()
+if SHARED:
+    DEFAULT = SHARED.DEFAULT
 
 
 def _rgb(colour):
@@ -39,6 +60,8 @@ def contrast(a, b):
 
 def themes():
     """Every usable theme by id, the built-in one first. A theme with a colour this window cannot read is left out."""
+    if SHARED:
+        return SHARED.themes()
     found = {DEFAULT["id"]: DEFAULT}
     try:
         from uni.engine import themes as store, themes_extra
@@ -62,21 +85,63 @@ def clamp_opacity(value):
         return DEFAULT_OPACITY
 
 
-def load(path=None):
+def _read_json(path):
+    data = json.loads(Path(path).read_text())
+    return {"theme": str(data.get("theme", OLD_DEFAULT)), "opacity": clamp_opacity(data.get("opacity", DEFAULT_OPACITY))}
+
+
+def migrate(path=None):
+    """Move the look.json of 1.2.0 into tools.conf, once. A key the person already set there wins; the old default theme is not kept."""
+    old = Path(path or CONFIG)
     try:
-        data = json.loads(Path(path or CONFIG).read_text())
-        return {"theme": str(data.get("theme", DEFAULT["id"])), "opacity": clamp_opacity(data.get("opacity", DEFAULT_OPACITY))}
+        look = _read_json(old)
     except (OSError, ValueError, AttributeError):
-        return {"theme": DEFAULT["id"], "opacity": DEFAULT_OPACITY}
+        return
+    wanted = {"palette": look["theme"]} if look["theme"] != OLD_DEFAULT else {}
+    if look["opacity"] != DEFAULT_OPACITY:
+        wanted["opacity"] = look["opacity"]
+    try:
+        mine = Path(SHARED.conf_paths()[1]).read_text(errors="replace").splitlines()
+    except OSError:
+        mine = []
+    wanted = {k: v for k, v in wanted.items() if not any(line.startswith(k + "=") for line in mine)}
+    if wanted and not SHARED.save(wanted):
+        return              # keep the old file: nothing is lost
+    try:
+        old.replace(old.with_name(old.name + ".migrated"))
+    except OSError:
+        pass
+
+
+def load(path=None):
+    """{"theme", "opacity"}; with a path, or without the shared module, from that JSON file."""
+    if SHARED and path is None:
+        migrate()
+        chosen = SHARED.settings()
+        return {"theme": chosen["palette"], "opacity": chosen["opacity"]}
+    try:
+        return _read_json(path or CONFIG)
+    except (OSError, ValueError, AttributeError):
+        return {"theme": OLD_DEFAULT, "opacity": DEFAULT_OPACITY}
 
 
 def save(look, path=None):
+    if SHARED and path is None:
+        SHARED.save({"palette": look["theme"], "opacity": look["opacity"]})
+        return
     target = Path(path or CONFIG)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(look))
     except OSError:
         pass
+
+
+def alphas(theme, opacity):
+    """per cent of the window, the rail, and cards/lists/inputs"""
+    if SHARED:
+        return SHARED.alphas(theme, opacity)
+    return {"window": opacity, "rail": min(100, opacity + 8), "card": min(100, max(opacity + 15, 85))}
 
 
 def palette(theme):
@@ -90,41 +155,47 @@ def palette(theme):
     muted = mix(text, surface, 0.22)
     if contrast(muted, surface) < 4.5:
         muted = text
-    return {"bg": bg, "surface": surface, "text": text, "accent": accent, "on_accent": on_accent, "muted": muted,
+    colours = {"bg": bg, "surface": surface, "text": text, "accent": accent, "on_accent": on_accent, "muted": muted,
             "line": mix(surface, text, 0.14), "button": mix(surface, text, 0.10), "hover": mix(surface, text, 0.18),
             "edge": mix(surface, text, 0.30), "faint": mix(surface, text, 0.45), "rail": mix(bg, "#000000", 0.18 if luminance(bg) < 0.3 else 0.04),
-            "good": "#9fdc8a" if luminance(surface) < 0.3 else "#2f7a2a", "bad": "#ff8a7a" if luminance(surface) < 0.3 else "#b3261e"}
+            "good": "#9ae69c" if luminance(surface) < 0.3 else "#24702c", "bad": "#ffbcb6" if luminance(surface) < 0.3 else "#8b514d"}
+    if SHARED:
+        roles = SHARED.roles(theme)
+        colours.update(text=roles["text"], muted=roles["text_muted"], accent=roles["accent"], on_accent=roles["on_accent"],
+                       good=roles["success_text"], bad=roles["danger_text"])
+    return colours
 
 
 SHEET = """
-QWidget {{ background: transparent; color: {text}; font-size: 14px; }}
+QWidget {{ background: transparent; color: {text}; font-size: 16px; }}
 QWidget#root {{ background: transparent; }}
 QFrame#rail, QFrame#side {{ background: {rail_a}; border: 0; }}
 QFrame#rail QLineEdit {{ margin: 0 8px; }}
 QListWidget#nav {{ background: transparent; border: 0; padding: 4px 8px; outline: 0; }}
-QListWidget#nav::item {{ padding: 6px 10px; border-radius: 6px; }}
+QListWidget#nav::item {{ padding: 8px 12px; border-radius: 12px; }}
 QListWidget#nav::item:hover {{ background: {button}; }}
 QListWidget#nav::item:selected {{ background: {accent}; color: {on_accent}; }}
-QListWidget#nav::item:disabled {{ background: transparent; color: {muted}; padding: 10px 2px 2px 2px; font-size: 12px; }}
+QListWidget#nav::item:disabled {{ background: transparent; color: {text}; padding: 10px 2px 2px 2px; font-size: 12px; }}
 QLabel#h1 {{ font-size: 24px; font-weight: bold; }}
-QLabel#section {{ font-size: 15px; font-weight: bold; padding-top: 16px; padding-bottom: 2px; }}
+QLabel#section {{ font-size: 20px; font-weight: bold; padding-top: 16px; padding-bottom: 2px; }}
 QLabel#rowtitle {{ font-weight: bold; }}
-QLabel#muted {{ color: {muted}; font-size: 13px; }}
-QLabel#good {{ color: {good}; }} QLabel#bad {{ color: {bad}; }}
-QFrame#card {{ background: {card_a}; border: 1px solid {line}; border-radius: 10px; }}
+QLabel#muted {{ font-size: 12px; }}
+QFrame#card QLabel#muted {{ color: {muted}; }}
+QFrame#card QLabel#good {{ color: {good}; }} QFrame#card QLabel#bad {{ color: {bad}; }}
+QFrame#card {{ background: {card_a}; border: 1px solid {line}; border-radius: 24px; }}
 QFrame#rule {{ background: {line}; border: 0; max-height: 1px; min-height: 1px; }}
-QPushButton {{ background: {button}; border: 1px solid {edge}; border-radius: 6px; padding: 6px 14px; }}
+QPushButton {{ background: {button}; border: 1px solid {edge}; border-radius: 12px; padding: 6px 14px; min-height: 30px; }}
 QPushButton:hover {{ background: {hover}; border-color: {accent}; }}
 QPushButton:focus {{ border: 1px solid {accent}; }}
-QPushButton:disabled {{ background: transparent; color: {faint}; border-color: {line}; }}
+QPushButton:disabled {{ background: {surface}; color: {faint}; border-color: {line}; }}
 QPushButton#primary {{ background: {accent}; color: {on_accent}; border: 0; font-weight: bold; padding: 8px 16px; }}
 QPushButton#primary:disabled {{ background: {button}; color: {faint}; }}
-QLineEdit, QComboBox {{ background: {card_a}; border: 1px solid {line}; border-radius: 6px; padding: 6px 8px; }}
+QLineEdit, QComboBox {{ background: {card_a}; border: 1px solid {line}; border-radius: 12px; padding: 6px 8px; min-height: 30px; }}
 QLineEdit:focus, QComboBox:focus {{ border-color: {accent}; }}
 QComboBox QAbstractItemView {{ background: {surface}; selection-background-color: {accent}; selection-color: {on_accent}; }}
 QSlider::groove:horizontal {{ height: 4px; background: {edge}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ width: 16px; margin: -6px 0; border-radius: 8px; background: {accent}; }}
-QPlainTextEdit, QTableWidget, QTreeWidget, QListWidget {{ background: {card_a}; border: 1px solid {line}; border-radius: 8px; selection-background-color: {accent}; selection-color: {on_accent}; alternate-background-color: {stripe_a}; }}
+QPlainTextEdit, QTableWidget, QTreeWidget, QListWidget {{ background: {card_a}; border: 1px solid {line}; border-radius: 12px; selection-background-color: {accent}; selection-color: {on_accent}; alternate-background-color: {stripe_a}; }}
 QTableWidget::item, QTreeWidget::item {{ padding: 4px; }}
 QHeaderView::section {{ background: {button}; color: {text}; border: 0; padding: 7px; }}
 QProgressBar {{ background: {card_a}; border: 1px solid {line}; border-radius: 6px; text-align: center; }}
@@ -140,12 +211,12 @@ QMessageBox, QInputDialog, QDialog {{ background: {bg}; }}
 
 def stylesheet(theme, opacity):
     colours = palette(theme)
-    # rows and lists sit a little more solid than the window behind them, so text keeps its contrast
-    solid = min(100, opacity + 15)
-    return SHEET.format(**colours, rail_a=rgba(colours["rail"], min(100, opacity + 8)), card_a=rgba(colours["surface"], solid),
-                        stripe_a=rgba(colours["button"], solid))
+    percent = alphas(theme, opacity)
+    # rows and lists sit more solid than the window behind them, so muted and status text keep their contrast
+    return SHEET.format(**colours, rail_a=rgba(colours["rail"], percent["rail"]), card_a=rgba(colours["surface"], percent["card"]),
+                        stripe_a=rgba(colours["button"], percent["card"]))
 
 
 def window_colour(theme, opacity):
     """(r, g, b, alpha 0-255) painted behind the whole window."""
-    return (*_rgb(palette(theme)["bg"]), round(255 * opacity / 100))
+    return (*_rgb(palette(theme)["bg"]), round(255 * alphas(theme, opacity)["window"] / 100))

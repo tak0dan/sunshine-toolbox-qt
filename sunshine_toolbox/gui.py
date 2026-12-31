@@ -290,7 +290,7 @@ class Toolbox(QWidget):
 
     def _mark_queued(self, button):
         queued = any(q["id"] == button.property("action-id") for q in self.queue)
-        button.setText("Queued ✓" if queued else "Add to queue")
+        button.setText("Queued ✔" if queued else "Add to queue")
 
     def _sections(self, col, actions):
         """Actions grouped under their catalogue section titles."""
@@ -741,7 +741,7 @@ class Toolbox(QWidget):
 
     @staticmethod
     def _mark(rc):
-        return "✓" if rc == 0 else ("–" if rc is None else "✗")
+        return "✔" if rc == 0 else ("–" if rc is None else "✘")
 
     # ------------------------------------------------------------ queue
     def _queue_panel(self):

@@ -7,7 +7,7 @@ arch=('any')
 url="https://github.com/tak0dan/sunshine-toolbox-qt"
 license=('GPL-3.0-or-later')
 depends=('python' 'python-pyqt6' 'polkit' 'pacman-contrib' 'sudo')
-optdepends=('sunshine-base: the Sunshine tools many actions use' 'sunshine-preflight' 'sunshine-mirrors' 'sunshine-snapshot' 'sunshine-handoff'
+optdepends=('sunshine-base: the Sunshine tools many actions use, and the shared window look' 'sunshine-preflight' 'sunshine-mirrors' 'sunshine-snapshot' 'sunshine-handoff'
             'sunshine-pacman-guard' 'konsole: tasks that need your answers' 'sunshine-store-git: more window themes' 'github-cli: sending logs' 'inxi: hardware report')
 makedepends=('git')
 source=("$pkgname::git+$url.git#tag=v$pkgver")
