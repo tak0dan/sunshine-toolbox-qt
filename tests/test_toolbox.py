@@ -1,6 +1,10 @@
-import io, json, os, subprocess, sys, tempfile, unittest
+import io, json, os, shutil, subprocess, sys, tempfile, unittest
+from pathlib import Path
+from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__)); TOP = os.path.dirname(HERE); sys.path.insert(0, TOP)
 os.environ["SUNSHINE_TOOLBOX_CATALOGUE"] = os.path.join(TOP, "catalogue")
+# the older look tests are about the built-in look, whatever is installed on this machine
+os.environ["SUNSHINE_LIB"] = "/nonexistent"
 from sunshine_toolbox import catalogue, cli, runner
 
 CATS, ACTIONS = catalogue.load()
@@ -432,7 +436,7 @@ class GuiTests(unittest.TestCase):
         win._next_segment = fake_segment
         win.start_queue(confirmed=True)
         marks = [win.step_list.item(i).text()[0] for i in range(win.step_list.count())]
-        self.assertEqual(marks, ["✓", "✗", "–"])
+        self.assertEqual(marks, ["✔", "✘", "–"])
         self.assertEqual([q["id"] for q in win.queue], ["t.bad", "t.after"])   # what failed or did not run stays queued
         win.close()
 
@@ -535,10 +539,70 @@ class StructureTests(unittest.TestCase):
         ids = {b.property("action-id") for b in win.results_page.findChildren(QPushButton)}
         self.assertIn("dns.quad9", ids)
         win.search.setText("journal")
-        self.assertEqual([b.text() for b in win.results_page.findChildren(QPushButton)][:1], ["Queued ✓"])
+        self.assertEqual([b.text() for b in win.results_page.findChildren(QPushButton)][:1], ["Queued ✔"])
         win.search.clear()
         win.clear_queue()
         self.assertTrue(win.side.isHidden())
+
+
+STUB_THEME = """
+import json, os
+DEFAULT = {"id": "world-sunshine-os", "label": "Sunshine OS", "bg": "#100b20", "surface": "#211a35", "primary": "#ffbd51", "secondary": "#f6e8ce"}
+def conf_paths(): return ("/nonexistent", os.environ["STUB_CONF"])
+def themes(): return {DEFAULT["id"]: DEFAULT}
+def settings():
+    values = dict(l.split("=", 1) for l in (open(conf_paths()[1]).read().splitlines() if os.path.exists(conf_paths()[1]) else []))
+    return {"palette": values.get("palette", DEFAULT["id"]), "opacity": int(values.get("opacity", 70)), "theme": "auto"}
+def save(values):
+    if os.environ.get("STUB_READONLY"): return False
+    with open(conf_paths()[1], "a") as f: f.writelines(f"{k}={v}\\n" for k, v in values.items())
+    return True
+def roles(theme): return {"text": "#111111", "text_muted": "#222222", "accent": "#333333", "on_accent": "#ffffff", "success_text": "#444444", "danger_text": "#555555"}
+def alphas(theme, opacity): return {"window": opacity, "rail": 78, "card": 85}
+"""
+
+
+class SharedThemeTests(unittest.TestCase):
+    def setUp(self):
+        from sunshine_toolbox import theme
+        self.theme = theme
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        (self.dir / "sunshine_theme.py").write_text(STUB_THEME)
+        self.old = self.dir / "look.json"
+        self.conf = self.dir / "tools.conf"
+        patches = [mock.patch.dict(os.environ, {"STUB_CONF": str(self.conf)}), mock.patch.object(theme, "SHARED", theme._load_shared(self.dir)),
+                   mock.patch.object(theme, "CONFIG", self.old)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_missing_or_broken_module_is_not_used(self):
+        self.assertIsNone(self.theme._load_shared(self.dir / "nowhere"))
+        (self.dir / "sunshine_theme.py").write_text("raise RuntimeError('broken')")
+        self.assertIsNone(self.theme._load_shared(self.dir))
+
+    def test_colours_and_settings_come_from_it(self):
+        self.assertEqual(self.theme.palette(self.theme.SHARED.DEFAULT)["muted"], "#222222")
+        self.theme.save({"theme": "nordic", "opacity": 90})
+        self.assertEqual(self.theme.load(), {"theme": "nordic", "opacity": 90})
+
+    def test_old_look_file_is_moved_once(self):
+        self.old.write_text('{"theme": "gruvbox", "opacity": 85}')
+        self.assertEqual(self.theme.load(), {"theme": "gruvbox", "opacity": 85})
+        self.assertFalse(self.old.exists())
+        self.assertTrue(self.old.with_name("look.json.migrated").exists())
+
+    def test_migration_keeps_the_persons_setting_and_drops_the_old_default(self):
+        self.conf.write_text("opacity=60\n")
+        self.old.write_text('{"theme": "sunshine", "opacity": 85}')
+        self.assertEqual(self.theme.load(), {"theme": "world-sunshine-os", "opacity": 60})
+
+    def test_old_file_stays_when_it_cannot_be_saved(self):
+        self.old.write_text('{"theme": "gruvbox", "opacity": 85}')
+        with mock.patch.dict(os.environ, {"STUB_READONLY": "1"}):
+            self.theme.load()
+        self.assertTrue(self.old.exists())
 
 
 class LookTests(unittest.TestCase):
