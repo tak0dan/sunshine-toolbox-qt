@@ -7,6 +7,14 @@ order = 80
 [[section]]
 title = "Reports stay on this computer"
   [[section.action]]
+  id = "diag.send-logs"
+  title = "Send logs to the developers"
+  description = "Writes a cleaned report, then asks before opening a public pull request with it. Needs a GitHub login."
+  run = [["sunshine-log-dump"]]
+  root = false
+  terminal = true
+  requires = ["gh", "sunshine-support"]
+  [[section.action]]
   id = "diag.report"
   title = "Support report"
   description = "One file to send to whoever helps you; personal data is removed. Nothing is uploaded."

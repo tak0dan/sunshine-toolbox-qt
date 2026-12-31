@@ -30,7 +30,7 @@ class GetStartedTests(unittest.TestCase):
         actions = dict(ACTIONS)
         del actions["doctor.check"]
         win = gui.Toolbox(CATS, actions, home_probes=False)
-        self.assertIn("start", win.page_keys)
+        self.assertIn("home", win.page_keys)
         win.close()
 
     def test_visit_is_inert_and_workflows_only_queue_actions(self):
@@ -40,7 +40,6 @@ class GetStartedTests(unittest.TestCase):
         actions = dict(ACTIONS)
         actions["gaming.setup"] = replace(ACTIONS["gaming.setup"], requires=[])
         win = gui.Toolbox(CATS, actions, home_probes=False)
-        self.assertIn("start", win.page_keys)
         win.show_page("start")
         self.assertEqual(win.queue, [])
 
@@ -480,6 +479,139 @@ class KeepHealthyTests(unittest.TestCase):
         win.close()
 
 
+class StructureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def window(self, reply):
+        from sunshine_toolbox import gui
+        win = gui.Toolbox(CATS, ACTIONS, probe=lambda c, timeout=20: reply, live=False, home_probes=False)
+        win._async = lambda fn, then: then(fn())
+        self.addCleanup(win.close)
+        return win
+
+    def test_every_action_is_on_some_page(self):
+        from PyQt6.QtWidgets import QPushButton
+        from sunshine_toolbox import gui
+        shown = set()
+        for live in (False, True):
+            win = gui.Toolbox(CATS, ACTIONS, live=live, home_probes=False)
+            shown |= {b.property("action-id") for b in win.findChildren(QPushButton) if b.property("action-id")}
+            win.close()
+        # services and apps are driven from their tables
+        missing = {a.id for a in ACTIONS.values() if a.category != "services"} - shown
+        self.assertEqual(missing, set())
+
+    def test_old_page_names_still_open_a_page(self):
+        win = self.window((1, ""))
+        for old, new in (("maintenance", "update"), ("repair", "recovery"), ("bootopts", "kernels"), ("healthy", "home")):
+            win.show_page(old)
+            self.assertEqual(win.page_keys[win.nav.currentRow()], new)
+
+    def test_unused_packages_are_listed_before_removal(self):
+        win = self.window((0, "liba\nlibb"))
+        win.show_page("update")
+        self.assertIn("liba, libb", win.orphan_label.text())
+        self.assertTrue(win.orphan_button.isEnabled() or ACTIONS["clean.orphans"].missing())
+        self.assertEqual(win.queue, [])
+
+    def test_no_unused_packages_and_failed_check_cannot_be_queued(self):
+        for reply, word in (((1, ""), "None"), ((127, ""), "Could not")):
+            win = self.window(reply)
+            win.show_page("update")
+            self.assertIn(word, win.orphan_label.text())
+            self.assertFalse(win.orphan_button.isEnabled())
+
+    def test_queue_panel_shows_only_with_content_and_search_spans_pages(self):
+        from PyQt6.QtWidgets import QPushButton
+        win = self.window((1, ""))
+        self.assertTrue(win.side.isHidden())
+        win.enqueue("clean.journal", params={})
+        self.assertFalse(win.side.isHidden())
+        win.search.setText("dns")
+        ids = {b.property("action-id") for b in win.results_page.findChildren(QPushButton)}
+        self.assertIn("dns.quad9", ids)
+        win.search.setText("journal")
+        self.assertEqual([b.text() for b in win.results_page.findChildren(QPushButton)][:1], ["Queued ✓"])
+        win.search.clear()
+        win.clear_queue()
+        self.assertTrue(win.side.isHidden())
+
+
+class LookTests(unittest.TestCase):
+    def test_saved_look_is_read_back_and_bad_values_fall_back(self):
+        from sunshine_toolbox import theme
+        path = os.path.join(tempfile.mkdtemp(), "look.json")
+        self.assertEqual(theme.load(path), {"theme": "sunshine", "opacity": 70})
+        theme.save({"theme": "x", "opacity": 85}, path)
+        self.assertEqual(theme.load(path), {"theme": "x", "opacity": 85})
+        for bad in ('{"opacity": 5}', '{"opacity": "a"}', "[1]", "junk"):
+            open(path, "w").write(bad)
+            self.assertIn(theme.load(path)["opacity"], (40, 70), bad)
+
+    def test_every_theme_keeps_text_readable(self):
+        from sunshine_toolbox import theme
+        for key, entry in theme.themes().items():
+            colours = theme.palette(entry)
+            for role in ("text", "muted"):
+                self.assertGreaterEqual(theme.contrast(colours[role], colours["surface"]), 4.5, (key, role))
+            self.assertGreaterEqual(theme.contrast(colours["on_accent"], colours["accent"]), 3.0, key)
+
+    def test_only_backgrounds_are_see_through(self):
+        from sunshine_toolbox import theme
+        self.assertEqual(theme.window_colour(theme.DEFAULT, 70)[3], round(255 * 0.7))
+        self.assertIn("QMessageBox, QInputDialog, QDialog { background: #1d1526; }", theme.stylesheet(theme.DEFAULT, 70))
+
+
+class LogDumpTests(unittest.TestCase):
+    """The sender runs against a fake gh, so nothing leaves the machine."""
+
+    def run_dump(self, report_text, answer, *extra):
+        work = tempfile.mkdtemp()
+        calls = os.path.join(work, "calls")
+        with open(os.path.join(work, "gh"), "w") as f:
+            f.write(f"""#!/bin/sh
+echo "$@" >> {calls}
+case "$*" in
+  *permissions.push*) echo true;;
+  *"api user"*) echo someone;;
+  *"git/ref/heads/log_dump"*) echo abc123;;
+  "pr create"*) echo https://example.invalid/pr/1;;
+esac
+[ -t 0 ] || cat >/dev/null
+""")
+        os.chmod(os.path.join(work, "gh"), 0o755)
+        for name, text in (("report.txt", report_text), ("tty", answer)):
+            open(os.path.join(work, name), "w").write(text)
+        env = dict(os.environ, PATH=work + os.pathsep + os.environ["PATH"], SUNSHINE_LOG_TTY=os.path.join(work, "tty"))
+        r = subprocess.run([sys.executable, os.path.join(TOP, "bin", "sunshine-log-dump"), os.path.join(work, "report.txt"), *extra],
+                           capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+        sent = open(calls).read() if os.path.exists(calls) else ""
+        return r, sent
+
+    def test_sends_only_after_a_typed_yes(self):
+        r, sent = self.run_dump("all clean\n", "y\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("pr create -R tak0dan/SunshineOS_Development-Testing --base log_dump", sent)
+        self.assertIn("contents/logs/dumps/support-", sent)
+        for answer in ("\n", "n\n", "yes please\n"):
+            r, sent = self.run_dump("all clean\n", answer)
+            self.assertEqual(r.returncode, 1)
+            self.assertNotIn("pr create", sent)
+            self.assertNotIn("-X PUT", sent)
+
+    def test_dry_run_and_leftover_secrets_send_nothing(self):
+        r, sent = self.run_dump("all clean\n", "y\n", "--dry-run")
+        self.assertEqual((r.returncode, sent), (0, ""))
+        for text in ("-----BEGIN OPENSSH PRIVATE KEY-----\n", "token ghp_" + "a" * 30 + "\n"):
+            r, sent = self.run_dump(text, "y\n")
+            self.assertEqual(r.returncode, 1)
+            self.assertNotIn("pr create", sent)
+
+
 class VisualsButtonTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -519,7 +651,7 @@ class CompactLayoutTests(unittest.TestCase):
             win._async = lambda fn, then: then(fn())
             win.resize(960, 600)
             win.show()
-            for key in ("start", "healthy", "recovery", "network"):
+            for key in ("home", "update", "recovery", "network", "kernels"):
                 win.show_page(key)
                 for _ in range(5):
                     self.app.processEvents()
